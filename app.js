@@ -1,0 +1,1348 @@
+// =========================================================
+// トレードメモ PWA
+// LINEみたいに「写真＋文字」を送って、トレードごとにまとめて残す。
+// データは Supabase（トレード記録・画像）に保存する。
+// =========================================================
+
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
+import { compressImage } from './compress.js';
+
+const APP_VERSION = '1.0.0';
+const BUCKET = 'trade-images';
+const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
+const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
+const DIRECTIONS = [['long', 'ロング'], ['short', 'ショート']];
+const RESULTS = [['win', '勝ち'], ['loss', '負け'], ['be', '建値']];
+const RULES = [[true, '守れた'], [false, '守れんかった']];
+const RESULT_SHORT = { win: '勝', loss: '負', be: '建' };
+const PAGE = 30;
+const LONG_PRESS_MS = 450;
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+
+const $app = document.getElementById('app');
+const $layer = document.getElementById('layer');
+const $toast = document.getElementById('toast');
+
+let sb = null;
+
+const state = {
+  user: null,
+  settings: { tags: [], symbols: [...DEFAULT_SYMBOLS] },
+  view: localStorage.getItem(LS.view) === 'single' ? 'single' : 'list',
+  screen: 'boot',
+  trades: [],            // 一覧型：最近やりとりした順
+  tradesHasMore: false,
+  singleTrades: [],      // 区切り型：作った順（古い→新しい）
+  singleHasMore: false,
+  talkTradeId: null,
+  loaded: { list: false, single: false },
+  draft: { text: '', files: [], sentAt: null },
+  sending: false,
+};
+
+const tradesById = new Map();   // トレードID → トレード（一覧型と区切り型で同じものを使う）
+const messagesByTrade = new Map(); // トレードID → メッセージ（日時の古い順）
+const urlCache = new Map();     // 画像パス → { url, exp }
+
+// ---------------------------------------------------------
+// 小さい道具
+// ---------------------------------------------------------
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+const ICON = {
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+  send: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  x: '<path d="M18 6L6 18M6 6l12 12"/>',
+  refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+  left: '<path d="M15 18l-6-6 6-6"/>',
+  right: '<path d="M9 18l6-6-6-6"/>',
+};
+
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'ic');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICON[name];
+  return s;
+}
+
+let toastTimer = null;
+function toast(msg) {
+  $toast.textContent = msg;
+  $toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $toast.classList.remove('show'), 2800);
+}
+
+function fail(e, label) {
+  console.error(e);
+  const msg = e?.message || String(e);
+  if (/relation .* does not exist|Could not find the table/i.test(msg)) {
+    toast('Supabaseにテーブルがまだないみたい。schema.sql を実行してな');
+  } else {
+    toast(`${label}：${msg}`);
+  }
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+function dayKey(v) { const d = new Date(v); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
+function fmtDay(v) {
+  const d = new Date(v);
+  const y = d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}年` : '';
+  return `${y}${d.getMonth() + 1}月${d.getDate()}日(${WD[d.getDay()]})`;
+}
+function fmtTime(v) { const d = new Date(v); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+function fmtDateTime(v) { const d = new Date(v); return `${d.getMonth() + 1}/${d.getDate()} ${fmtTime(v)}`; }
+function fmtShort(v) {
+  if (!v) return '';
+  const d = new Date(v);
+  return dayKey(v) === dayKey(new Date()) ? fmtTime(v) : `${d.getMonth() + 1}/${d.getDate()}`;
+}
+function toLocalInput(v) {
+  const d = new Date(v);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function fromLocalInput(v) { return new Date(v).toISOString(); }
+
+function autoGrow(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
+}
+
+// ---------------------------------------------------------
+// トレードの表示用
+// ---------------------------------------------------------
+function tradeTitle(t) {
+  const d = new Date(t.started_at || t.created_at);
+  const parts = [`${d.getMonth() + 1}/${d.getDate()}`];
+  if (t.symbol) parts.push(t.symbol);
+  if (t.direction) parts.push(t.direction === 'long' ? 'ロング' : 'ショート');
+  if (parts.length === 1) parts.push('のトレード');
+  return parts.join(' ');
+}
+
+function tradeBadges(t, { noResult = false } = {}) {
+  const b = [];
+  if (!noResult && t.result) b.push(h('span', { class: `mini ${t.result}` }, RESULTS.find((r) => r[0] === t.result)[1]));
+  if (t.rule_kept === true) b.push(h('span', { class: 'mini win' }, 'ルール○'));
+  if (t.rule_kept === false) b.push(h('span', { class: 'mini loss' }, 'ルール×'));
+  for (const tag of t.tags || []) b.push(h('span', { class: 'mini' }, `#${tag}`));
+  return b;
+}
+
+function canon(t) {
+  const c = tradesById.get(t.id);
+  if (c) return Object.assign(c, t);
+  tradesById.set(t.id, t);
+  return t;
+}
+
+function isEmptyTrade(t) {
+  return !(messagesByTrade.get(t.id)?.length)
+    && !t.symbol && !t.direction && !t.result && t.rule_kept == null && !(t.tags?.length);
+}
+
+function dropTrade(id) {
+  tradesById.delete(id);
+  messagesByTrade.delete(id);
+  state.trades = state.trades.filter((x) => x.id !== id);
+  state.singleTrades = state.singleTrades.filter((x) => x.id !== id);
+}
+
+// ---------------------------------------------------------
+// メッセージの置き場
+// ---------------------------------------------------------
+function msgList(tradeId) {
+  if (!messagesByTrade.has(tradeId)) messagesByTrade.set(tradeId, []);
+  return messagesByTrade.get(tradeId);
+}
+function sortMsgs(list) { list.sort((a, b) => new Date(a.sent_at) - new Date(b.sent_at)); }
+function pushMessage(m) { const l = msgList(m.trade_id); l.push(m); sortMsgs(l); }
+function replaceMessage(id, data) {
+  for (const l of messagesByTrade.values()) {
+    const i = l.findIndex((x) => x.id === id);
+    if (i >= 0) { l[i] = data; sortMsgs(l); touchTrade(data.trade_id); return; }
+  }
+}
+function removeMessage(id) {
+  for (const [k, l] of messagesByTrade) {
+    const i = l.findIndex((x) => x.id === id);
+    if (i >= 0) { l.splice(i, 1); touchTrade(k); return; }
+  }
+}
+// サーバーでも自動で計算してるけど、画面をすぐ合わせるために手元でも計算する
+function touchTrade(id) {
+  const t = tradesById.get(id);
+  if (!t) return;
+  const l = (messagesByTrade.get(id) || []).filter((x) => !x.pending);
+  if (l.length) {
+    t.started_at = l[0].sent_at;
+    t.last_message_at = l[l.length - 1].sent_at;
+    const last = l[l.length - 1];
+    t.preview = (last.body || '').slice(0, 80) || (last.images.length ? '[画像]' : '');
+  } else {
+    t.started_at = t.created_at;
+    t.last_message_at = t.created_at;
+    t.preview = '';
+  }
+}
+
+// ---------------------------------------------------------
+// 画像（非公開なので、期限つきのURLをもらって表示する）
+// ---------------------------------------------------------
+async function signedUrls(paths) {
+  const now = Date.now();
+  const need = [...new Set(paths)].filter((p) => {
+    const c = urlCache.get(p);
+    return !c || c.exp < now + 60_000;
+  });
+  for (let i = 0; i < need.length; i += 100) {
+    const chunk = need.slice(i, i + 100);
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(chunk, 3600);
+    if (error) throw error;
+    for (const d of data || []) {
+      if (d.signedUrl) urlCache.set(d.path, { url: d.signedUrl, exp: now + 3600_000 });
+    }
+  }
+  return paths.map((p) => urlCache.get(p)?.url);
+}
+
+async function hydrateImages(root) {
+  const imgs = [...root.querySelectorAll('img[data-path]:not([src])')];
+  if (!imgs.length) return;
+  try {
+    const urls = await signedUrls(imgs.map((i) => i.dataset.path));
+    imgs.forEach((img, i) => { if (urls[i]) img.src = urls[i]; });
+  } catch (e) {
+    fail(e, '画像の読み込みに失敗');
+  }
+}
+
+function stickOnLoad(e) {
+  const m = e.target.closest('.main');
+  if (m && m.dataset.stick) m.scrollTop = m.scrollHeight;
+}
+
+async function uploadImage(f, tradeId) {
+  const blob = await compressImage(f.file);
+  const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+  const path = `${state.user.id}/${tradeId}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type, upsert: false });
+  if (error) throw error;
+  urlCache.set(path, { url: f.url, exp: Infinity });
+  return path;
+}
+
+async function removeImages(paths) {
+  for (let i = 0; i < paths.length; i += 100) {
+    const { error } = await sb.storage.from(BUCKET).remove(paths.slice(i, i + 100));
+    if (error) throw error;
+  }
+}
+
+// ---------------------------------------------------------
+// 画面の組み立て
+// ---------------------------------------------------------
+const SCREENS = {
+  boot: { main: bootMain },
+  setup: { main: setupMain },
+  login: { main: loginMain },
+  list: { top: homeTop, main: listMain, extra: listFab },
+  single: { top: homeTop, main: singleMain, bottom: composer },
+  talk: { top: talkTop, main: talkMain, bottom: composer },
+  settings: { top: settingsTop, main: settingsMain },
+};
+
+function render(scroll = 'top') {
+  const s = SCREENS[state.screen];
+  const nodes = [];
+  if (s.top) nodes.push(s.top());
+  const main = s.main();
+  nodes.push(main);
+  if (s.bottom) nodes.push(s.bottom());
+  if (s.extra) nodes.push(s.extra());
+  $app.replaceChildren(...nodes);
+  applyScroll(main, scroll, null);
+}
+
+function refreshMain(scroll = 'keep') {
+  const s = SCREENS[state.screen];
+  const old = $app.querySelector('.main');
+  if (!old) return render(scroll);
+  const prev = {
+    top: old.scrollTop,
+    h: old.scrollHeight,
+    atBottom: old.scrollHeight - old.scrollTop - old.clientHeight < 60,
+  };
+  const nm = s.main();
+  old.replaceWith(nm);
+  applyScroll(nm, scroll, prev);
+}
+
+function refreshTop() {
+  const s = SCREENS[state.screen];
+  const old = $app.querySelector('.topbar');
+  if (old && s.top) old.replaceWith(s.top());
+}
+
+function refreshChips() {
+  const old = $app.querySelector('.chips');
+  if (old) old.replaceWith(buildChips());
+}
+
+function refreshExtra() {
+  const old = $app.querySelector('.composer-extra');
+  if (old) old.replaceWith(buildComposerExtra());
+}
+
+function refreshChrome() {
+  refreshChips();
+  refreshTop();
+  if (state.screen === 'single') refreshMain('keep');
+}
+
+function applyScroll(main, mode, prev) {
+  if (mode === 'bottom' || (mode === 'auto' && (!prev || prev.atBottom))) {
+    main.dataset.stick = '1';
+    main.scrollTop = main.scrollHeight;
+  } else if (mode === 'prepend' && prev) {
+    main.scrollTop = main.scrollHeight - prev.h + prev.top;
+  } else if (mode === 'keep' && prev) {
+    main.scrollTop = prev.top;
+  } else {
+    main.scrollTop = 0;
+  }
+  const unstick = () => { delete main.dataset.stick; };
+  main.addEventListener('touchstart', unstick, { passive: true, once: true });
+  main.addEventListener('wheel', unstick, { passive: true, once: true });
+  hydrateImages(main);
+}
+
+// ---------------------------------------------------------
+// 画面の移動
+// ---------------------------------------------------------
+const LOADERS = {
+  list: () => loadTrades(true),
+  single: () => loadSingle(true),
+  talk: () => loadTalk(state.talkTradeId),
+};
+
+const CHAT_SCREENS = ['talk', 'single'];
+
+async function go(screen, opts = {}) {
+  const prev = state.screen;
+  if (screen === 'talk' && opts.tradeId) {
+    if (state.talkTradeId !== opts.tradeId) resetDraft();
+    state.talkTradeId = opts.tradeId;
+  }
+  if (CHAT_SCREENS.includes(screen) && CHAT_SCREENS.includes(prev) && screen !== prev) resetDraft();
+  state.screen = screen;
+  if ((screen === 'talk' || screen === 'settings') && !opts.fromPop) history.pushState({ screen }, '');
+  render(CHAT_SCREENS.includes(screen) ? 'bottom' : 'top');
+  const loader = LOADERS[screen];
+  if (!loader) return;
+  try {
+    await loader();
+    if (state.screen !== screen) return;
+    refreshMain(CHAT_SCREENS.includes(screen) ? 'bottom' : 'keep');
+    refreshTop();
+    refreshChips();
+  } catch (e) {
+    fail(e, '読み込みに失敗');
+  }
+}
+
+async function goHome(fromPop = false) {
+  const prev = state.screen === 'talk' ? tradesById.get(state.talkTradeId) : null;
+  if (prev && isEmptyTrade(prev)) {
+    // 何も書かずに戻ったトレードは消しておく
+    const { error } = await sb.from('trades').delete().eq('id', prev.id);
+    if (!error) dropTrade(prev.id);
+  }
+  go(state.view === 'single' ? 'single' : 'list', { fromPop });
+}
+
+function back() {
+  if (history.state && history.state.screen) history.back();
+  else goHome();
+}
+
+window.addEventListener('popstate', () => {
+  if (state.screen === 'talk' || state.screen === 'settings') goHome(true);
+});
+
+function setView(v) {
+  state.view = v;
+  localStorage.setItem(LS.view, v);
+  if (state.screen === 'settings') { refreshMain('keep'); return; }
+  go(v === 'single' ? 'single' : 'list');
+}
+
+function resetDraft() {
+  for (const f of state.draft.files) URL.revokeObjectURL(f.url);
+  state.draft = { text: '', files: [], sentAt: null };
+}
+
+// ---------------------------------------------------------
+// データの読み込み
+// ---------------------------------------------------------
+async function loadSettings() {
+  const { data, error } = await sb.from('user_settings').select('*').maybeSingle();
+  if (error) throw error;
+  if (data) {
+    state.settings = {
+      tags: data.tags || [],
+      symbols: data.symbols && data.symbols.length ? data.symbols : [...DEFAULT_SYMBOLS],
+    };
+  } else {
+    state.settings = { tags: [], symbols: [...DEFAULT_SYMBOLS] };
+    await saveSettings();
+  }
+}
+
+async function saveSettings() {
+  const { error } = await sb.from('user_settings').upsert({
+    user_id: state.user.id,
+    tags: state.settings.tags,
+    symbols: state.settings.symbols,
+  });
+  if (error) fail(error, '設定の保存に失敗');
+}
+
+async function loadTrades(reset) {
+  const from = reset ? 0 : state.trades.length;
+  const { data, error } = await sb.from('trades').select('*')
+    .order('last_message_at', { ascending: false })
+    .range(from, from + PAGE);
+  if (error) throw error;
+  const page = data.slice(0, PAGE).map(canon);
+  state.trades = reset ? page : [...state.trades, ...page];
+  state.tradesHasMore = data.length > PAGE;
+  state.loaded.list = true;
+}
+
+async function loadMessagesFor(ids) {
+  if (!ids.length) return;
+  const { data, error } = await sb.from('messages').select('*')
+    .in('trade_id', ids)
+    .order('sent_at', { ascending: true });
+  if (error) throw error;
+  const fresh = new Map(ids.map((id) => [id, []]));
+  for (const m of data) fresh.get(m.trade_id)?.push(m);
+  for (const [id, list] of fresh) {
+    // 送信中のものは消さずに残す
+    const pending = (messagesByTrade.get(id) || []).filter((x) => x.pending);
+    const merged = [...list, ...pending];
+    sortMsgs(merged);
+    messagesByTrade.set(id, merged);
+  }
+}
+
+async function loadSingle(reset) {
+  const before = reset ? null : state.singleTrades[0]?.created_at;
+  let q = sb.from('trades').select('*').order('created_at', { ascending: false }).limit(PAGE + 1);
+  if (before) q = q.lt('created_at', before);
+  const { data, error } = await q;
+  if (error) throw error;
+  const page = data.slice(0, PAGE).reverse().map(canon);
+  await loadMessagesFor(page.map((t) => t.id));
+  state.singleTrades = reset ? page : [...page, ...state.singleTrades];
+  state.singleHasMore = data.length > PAGE;
+  state.loaded.single = true;
+}
+
+async function loadTalk(id) {
+  const [tr, ms] = await Promise.all([
+    sb.from('trades').select('*').eq('id', id).maybeSingle(),
+    sb.from('messages').select('*').eq('trade_id', id).order('sent_at', { ascending: true }),
+  ]);
+  if (tr.error) throw tr.error;
+  if (ms.error) throw ms.error;
+  if (!tr.data) {
+    toast('このトレードは見つからんかった');
+    dropTrade(id);
+    goHome();
+    return;
+  }
+  canon(tr.data);
+  const pending = (messagesByTrade.get(id) || []).filter((x) => x.pending);
+  const merged = [...ms.data, ...pending];
+  sortMsgs(merged);
+  messagesByTrade.set(id, merged);
+}
+
+async function refreshCurrent() {
+  const loader = LOADERS[state.screen];
+  if (!loader || state.sending) return;
+  try {
+    await loader();
+    refreshMain('auto');
+    refreshTop();
+    refreshChips();
+  } catch (e) {
+    fail(e, '更新に失敗');
+  }
+}
+
+// ---------------------------------------------------------
+// トレードを作る・変える・消す
+// ---------------------------------------------------------
+function targetTrade() {
+  if (state.screen === 'talk') return tradesById.get(state.talkTradeId) || null;
+  if (state.screen === 'single') return state.singleTrades[state.singleTrades.length - 1] || null;
+  return null;
+}
+
+async function createTrade() {
+  const { data, error } = await sb.from('trades').insert({ id: crypto.randomUUID() }).select().single();
+  if (error) throw error;
+  const t = canon(data);
+  messagesByTrade.set(t.id, []);
+  state.trades.unshift(t);
+  state.singleTrades.push(t);
+  return t;
+}
+
+async function setTradeField(key, value) {
+  let t = targetTrade();
+  try {
+    if (!t) t = await createTrade();
+    const before = t[key];
+    t[key] = value;
+    refreshChrome();
+    const { error } = await sb.from('trades').update({ [key]: value }).eq('id', t.id);
+    if (error) {
+      t[key] = before;
+      refreshChrome();
+      throw error;
+    }
+  } catch (e) {
+    fail(e, '保存に失敗');
+  }
+}
+
+async function toggleTag(tag) {
+  let t = targetTrade();
+  try {
+    if (!t) t = await createTrade();
+    const before = [...(t.tags || [])];
+    t.tags = before.includes(tag) ? before.filter((x) => x !== tag) : [...before, tag];
+    refreshChrome();
+    const { error } = await sb.from('trades').update({ tags: t.tags }).eq('id', t.id);
+    if (error) {
+      t.tags = before;
+      refreshChrome();
+      throw error;
+    }
+  } catch (e) {
+    fail(e, '保存に失敗');
+  }
+}
+
+async function newTradeInSingle() {
+  const last = targetTrade();
+  if (last && isEmptyTrade(last)) {
+    toast('もう新しいトレードになってるで');
+    return;
+  }
+  try {
+    await createTrade();
+    refreshMain('bottom');
+    refreshChips();
+    toast('新しいトレードを始めた');
+  } catch (e) {
+    fail(e, '作成に失敗');
+  }
+}
+
+async function deleteTrade(t) {
+  const ok = await confirmSheet('このトレードを丸ごと削除する？\nメッセージと画像も全部消えて、元に戻せへん。', '削除する');
+  if (!ok) return;
+  try {
+    const { data, error } = await sb.from('messages').select('images').eq('trade_id', t.id);
+    if (error) throw error;
+    const paths = data.flatMap((r) => r.images || []);
+    const del = await sb.from('trades').delete().eq('id', t.id);
+    if (del.error) throw del.error;
+    dropTrade(t.id);
+    if (paths.length) await removeImages(paths);
+    toast('削除した');
+    back();
+  } catch (e) {
+    fail(e, '削除に失敗');
+  }
+}
+
+// ---------------------------------------------------------
+// 送信
+// ---------------------------------------------------------
+function addFiles(fileList) {
+  for (const file of fileList) {
+    if (file.type && !file.type.startsWith('image/')) continue;
+    state.draft.files.push({ file, url: URL.createObjectURL(file) });
+  }
+  refreshExtra();
+}
+
+function setPendingNote(m, note) {
+  m.note = note;
+  const el = $app.querySelector(`[data-mid="${m.id}"] .meta`);
+  if (el) el.textContent = note;
+}
+
+function setSendBusy(busy) {
+  const btn = $app.querySelector('.sendbtn');
+  if (btn) btn.classList.toggle('busy', busy);
+}
+
+async function send() {
+  if (state.sending) return;
+  const d = state.draft;
+  const text = d.text.trim();
+  if (!text && !d.files.length) return;
+
+  state.sending = true;
+  const files = d.files;
+  const sentAt = d.sentAt || new Date().toISOString();
+  const backup = { text: d.text, files: [...files], sentAt: d.sentAt };
+  state.draft = { text: '', files: [], sentAt: null };
+  const ta = $app.querySelector('.composer textarea');
+  if (ta) { ta.value = ''; autoGrow(ta); }
+  refreshExtra();
+  setSendBusy(true);
+
+  const id = crypto.randomUUID();
+  const uploaded = [];
+  let pending = null;
+  try {
+    let trade = targetTrade();
+    if (!trade) trade = await createTrade();
+    pending = {
+      id, trade_id: trade.id, body: text, images: [], localImages: files.map((f) => f.url),
+      sent_at: sentAt, pending: true, note: files.length ? '画像を準備中…' : '送信中…',
+    };
+    pushMessage(pending);
+    refreshMain('bottom');
+    for (let i = 0; i < files.length; i++) {
+      setPendingNote(pending, `画像 ${i + 1}/${files.length} を送信中…`);
+      uploaded.push(await uploadImage(files[i], trade.id));
+    }
+    setPendingNote(pending, '保存中…');
+    const { data, error } = await sb.from('messages')
+      .insert({ id, trade_id: trade.id, body: text, images: uploaded, sent_at: sentAt })
+      .select().single();
+    if (error) throw error;
+    replaceMessage(id, data);
+  } catch (e) {
+    if (uploaded.length) removeImages(uploaded).catch(() => {});
+    if (pending) removeMessage(id);
+    state.draft = backup;
+    const ta2 = $app.querySelector('.composer textarea');
+    if (ta2) { ta2.value = backup.text; autoGrow(ta2); }
+    refreshExtra();
+    fail(e, '送信に失敗');
+  } finally {
+    state.sending = false;
+    setSendBusy(false);
+    refreshMain('bottom');
+    refreshChips();
+  }
+}
+
+// ---------------------------------------------------------
+// メッセージの編集・削除
+// ---------------------------------------------------------
+function openMessageMenu(m) {
+  actionSheet([
+    ['編集', () => openEditSheet(m)],
+    m.body ? ['文字をコピー', async () => {
+      try { await navigator.clipboard.writeText(m.body); toast('コピーした'); } catch { toast('コピーできんかった'); }
+    }] : null,
+    ['削除', () => deleteMessage(m), 'danger'],
+  ]);
+}
+
+async function deleteMessage(m) {
+  const ok = await confirmSheet('このメッセージを削除する？', '削除する');
+  if (!ok) return;
+  try {
+    const { error } = await sb.from('messages').delete().eq('id', m.id);
+    if (error) throw error;
+    removeMessage(m.id);
+    if (m.images.length) await removeImages(m.images);
+    refreshMain('keep');
+    refreshTop();
+    toast('削除した');
+  } catch (e) {
+    fail(e, '削除に失敗');
+  }
+}
+
+function openEditSheet(m) {
+  const ed = { keep: [...m.images], add: [] };
+  const ta = h('textarea', { class: 'sinput', rows: '5' });
+  ta.value = m.body;
+  const dt = h('input', { type: 'datetime-local', class: 'sinput' });
+  const originalLocal = toLocalInput(m.sent_at);
+  dt.value = originalLocal;
+  const file = h('input', {
+    type: 'file', accept: 'image/*', multiple: true, hidden: true,
+    onchange: (e) => {
+      for (const f of e.target.files) ed.add.push({ file: f, url: URL.createObjectURL(f) });
+      e.target.value = '';
+      drawImgs();
+    },
+  });
+  const imgsBox = h('div', { class: 'attach' });
+  function drawImgs() {
+    imgsBox.replaceChildren(
+      ...ed.keep.map((p, i) => {
+        const img = h('img', { alt: '' });
+        img.dataset.path = p;
+        return h('div', { class: 'th' }, img,
+          h('button', { class: 'rm', 'aria-label': '画像を外す', onclick: () => { ed.keep.splice(i, 1); drawImgs(); } }, icon('x')));
+      }),
+      ...ed.add.map((f, i) => h('div', { class: 'th' }, h('img', { src: f.url, alt: '' }),
+        h('button', { class: 'rm', 'aria-label': '画像を外す', onclick: () => { ed.add.splice(i, 1); drawImgs(); } }, icon('x')))),
+      h('button', { class: 'addimg', 'aria-label': '画像を追加', onclick: () => file.click() }, icon('plus')),
+    );
+    hydrateImages(imgsBox);
+  }
+  drawImgs();
+
+  const saveBtn = h('button', { class: 'btn' }, '保存');
+  saveBtn.addEventListener('click', async () => {
+    if (!dt.value) { toast('日時を入れてな'); return; }
+    const body = ta.value.trim();
+    if (!body && !ed.keep.length && !ed.add.length) { toast('文字か画像のどっちかは残してな'); return; }
+    saveBtn.disabled = true;
+    saveBtn.textContent = '保存中…';
+    const uploaded = [];
+    try {
+      for (let i = 0; i < ed.add.length; i++) {
+        saveBtn.textContent = `画像 ${i + 1}/${ed.add.length} を送信中…`;
+        uploaded.push(await uploadImage(ed.add[i], m.trade_id));
+      }
+      // 日時の欄をさわってないときは、元の日時（秒まで）をそのまま残す
+      const sentAt = dt.value === originalLocal ? m.sent_at : fromLocalInput(dt.value);
+      const patch = { body, sent_at: sentAt, images: [...ed.keep, ...uploaded], edited: true };
+      const { data, error } = await sb.from('messages').update(patch).eq('id', m.id).select().single();
+      if (error) throw error;
+      const removed = m.images.filter((p) => !ed.keep.includes(p));
+      replaceMessage(m.id, data);
+      closeSheet();
+      refreshMain('keep');
+      refreshTop();
+      toast('保存した');
+      if (removed.length) removeImages(removed).catch((e) => fail(e, '古い画像の削除に失敗'));
+    } catch (e) {
+      if (uploaded.length) removeImages(uploaded).catch(() => {});
+      saveBtn.disabled = false;
+      saveBtn.textContent = '保存';
+      fail(e, '保存に失敗');
+    }
+  });
+
+  openSheet(h('div', { class: 'sheet' },
+    h('p', { class: 'stitle' }, 'メッセージを編集'),
+    h('label', { class: 'field' }, h('span', {}, '文字'), ta),
+    h('label', { class: 'field' }, h('span', {}, '日時'), dt),
+    h('div', { class: 'field' }, h('span', {}, '画像'), imgsBox),
+    file,
+    saveBtn,
+    h('button', { class: 'sbtn muted', onclick: closeSheet }, 'キャンセル')));
+}
+
+// ---------------------------------------------------------
+// 下から出てくるシート
+// ---------------------------------------------------------
+let sheetOnClose = null;
+
+function openSheet(node, onClose = null) {
+  if (sheetOnClose) { const f = sheetOnClose; sheetOnClose = null; f(); }
+  sheetOnClose = onClose;
+  const bd = h('div', { class: 'backdrop' }, node);
+  bd.addEventListener('click', (e) => { if (e.target === bd) closeSheet(); });
+  $layer.replaceChildren(bd);
+}
+
+function closeSheet() {
+  $layer.replaceChildren();
+  if (sheetOnClose) { const f = sheetOnClose; sheetOnClose = null; f(); }
+}
+
+function actionSheet(items) {
+  openSheet(h('div', { class: 'sheet' },
+    items.filter(Boolean).map(([label, fn, cls]) =>
+      h('button', { class: `sbtn ${cls || ''}`, onclick: () => { closeSheet(); fn(); } }, label)),
+    h('button', { class: 'sbtn muted', onclick: closeSheet }, 'キャンセル')));
+}
+
+function confirmSheet(title, okLabel) {
+  return new Promise((resolve) => {
+    let answered = false;
+    const answer = (v) => { if (!answered) { answered = true; resolve(v); } };
+    openSheet(h('div', { class: 'sheet' },
+      h('p', { class: 'stitle', style: 'white-space:pre-line' }, title),
+      h('button', { class: 'sbtn danger', onclick: () => { answer(true); closeSheet(); } }, okLabel),
+      h('button', { class: 'sbtn muted', onclick: () => { answer(false); closeSheet(); } }, 'キャンセル')),
+    () => answer(false));
+  });
+}
+
+function openWhenSheet() {
+  const dt = h('input', { type: 'datetime-local', class: 'sinput' });
+  dt.value = toLocalInput(state.draft.sentAt || new Date());
+  openSheet(h('div', { class: 'sheet' },
+    h('p', { class: 'stitle' }, '何時の記録として送る？'),
+    h('p', { class: 'hint' }, 'ふだんは送った時間になる。昨日のトレードを今書くときとかに変えてな。'),
+    dt,
+    h('button', {
+      class: 'btn',
+      onclick: () => {
+        if (!dt.value) return;
+        state.draft.sentAt = fromLocalInput(dt.value);
+        closeSheet();
+        refreshExtra();
+      },
+    }, 'この日時にする'),
+    state.draft.sentAt ? h('button', {
+      class: 'sbtn',
+      onclick: () => { state.draft.sentAt = null; closeSheet(); refreshExtra(); },
+    }, '今に戻す') : null,
+    h('button', { class: 'sbtn muted', onclick: closeSheet }, 'キャンセル')));
+}
+
+function openTagSheet() {
+  const draw = () => {
+    const t = targetTrade();
+    const tags = state.settings.tags;
+    const input = h('input', { class: 'sinput', placeholder: '新しいタグ（例：FVG）', enterkeyhint: 'done' });
+    const add = async () => {
+      const v = input.value.trim().replace(/^#/, '');
+      if (!v) return;
+      if (!state.settings.tags.includes(v)) {
+        state.settings.tags.push(v);
+        await saveSettings();
+      }
+      draw();
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    openSheet(h('div', { class: 'sheet' },
+      h('p', { class: 'stitle' }, '根拠タグ'),
+      tags.length
+        ? h('div', { class: 'tagwrap' }, tags.map((tag) => {
+          const on = !!t?.tags?.includes(tag);
+          return h('button', { class: `chip${on ? ' on' : ''}`, onclick: () => toggleTag(tag).then(draw) }, `#${tag}`);
+        }))
+        : h('p', { class: 'hint', style: 'text-align:center' }, 'まだタグがない。下で追加してな。'),
+      h('div', { class: 'addrow' }, input, h('button', { class: 'btn small', onclick: add }, '追加')),
+      h('button', { class: 'sbtn muted', onclick: closeSheet }, '閉じる')));
+  };
+  draw();
+}
+
+function openTradeMenu(t) {
+  if (!t) return;
+  actionSheet([['このトレードを削除', () => deleteTrade(t), 'danger']]);
+}
+
+// ---------------------------------------------------------
+// 画像ビューア
+// ---------------------------------------------------------
+function openViewer(paths, index) {
+  let i = index;
+  const img = h('img', { alt: '' });
+  const count = h('span', { class: 'vcount' });
+  const viewer = h('div', { class: 'viewer', role: 'dialog', 'aria-label': '画像' });
+  const show = async () => {
+    count.textContent = `${i + 1} / ${paths.length}`;
+    viewer.classList.remove('zoom');
+    img.removeAttribute('src');
+    try {
+      const [url] = await signedUrls([paths[i]]);
+      if (url) img.src = url;
+    } catch (e) {
+      fail(e, '画像の読み込みに失敗');
+    }
+  };
+  const body = h('div', { class: 'vbody' }, img);
+  img.addEventListener('click', () => viewer.classList.toggle('zoom'));
+  viewer.append(
+    h('div', { class: 'vbar' },
+      h('span', { style: 'width:40px' }),
+      count,
+      h('button', { class: 'iconbtn', 'aria-label': '閉じる', onclick: () => $layer.replaceChildren() }, icon('x'))),
+    body,
+    h('div', { class: 'vnav' },
+      h('button', { class: 'iconbtn', 'aria-label': '前の画像', disabled: paths.length < 2, onclick: () => { i = (i - 1 + paths.length) % paths.length; show(); } }, icon('left')),
+      h('span', { class: 'vhint' }, 'タップで拡大／戻す'),
+      h('button', { class: 'iconbtn', 'aria-label': '次の画像', disabled: paths.length < 2, onclick: () => { i = (i + 1) % paths.length; show(); } }, icon('right'))),
+  );
+  $layer.replaceChildren(viewer);
+  show();
+}
+
+// ---------------------------------------------------------
+// 長押し
+// ---------------------------------------------------------
+function attachLongPress(el, fn) {
+  let timer = null;
+  let sx = 0;
+  let sy = 0;
+  let fired = false;
+  const clear = () => { clearTimeout(timer); timer = null; };
+  el.addEventListener('pointerdown', (e) => {
+    fired = false;
+    sx = e.clientX;
+    sy = e.clientY;
+    clear();
+    timer = setTimeout(() => {
+      fired = true;
+      if (navigator.vibrate) navigator.vibrate(15);
+      fn();
+    }, LONG_PRESS_MS);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clear();
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => el.addEventListener(t, clear));
+  el.addEventListener('click', (e) => {
+    if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; }
+  }, true);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+// ---------------------------------------------------------
+// 部品：メッセージ
+// ---------------------------------------------------------
+function renderMessages(msgs) {
+  const out = [];
+  let lastDay = '';
+  for (const m of msgs) {
+    const day = dayKey(m.sent_at);
+    if (day !== lastDay) {
+      out.push(h('div', { class: 'daysep' }, h('span', {}, fmtDay(m.sent_at))));
+      lastDay = day;
+    }
+    out.push(renderMessage(m));
+  }
+  return out;
+}
+
+function renderMessage(m) {
+  const imgs = m.pending ? m.localImages : m.images;
+  const wrap = h('div', { class: `msg${m.pending ? ' pending' : ''}`, dataset: { mid: m.id } });
+  if (imgs.length) {
+    wrap.append(h('div', { class: `imgs${imgs.length === 1 ? ' one' : ''}` },
+      imgs.map((p, i) => {
+        const img = h('img', { alt: `画像${i + 1}`, draggable: 'false' });
+        img.addEventListener('load', stickOnLoad);
+        if (m.pending) img.src = p;
+        else img.dataset.path = p;
+        return h('button', {
+          class: 'imgbtn',
+          'aria-label': `画像${i + 1}を大きく見る`,
+          onclick: () => { if (!m.pending) openViewer(m.images, i); },
+        }, img);
+      })));
+  }
+  if (m.body) wrap.append(h('div', { class: 'bubble' }, m.body));
+  wrap.append(h('div', { class: 'meta' },
+    m.pending ? (m.note || '送信中…') : `${fmtTime(m.sent_at)}${m.edited ? '・編集済' : ''}`));
+  if (!m.pending) attachLongPress(wrap, () => openMessageMenu(m));
+  return wrap;
+}
+
+// ---------------------------------------------------------
+// 部品：入力欄
+// ---------------------------------------------------------
+function buildChips() {
+  const t = targetTrade();
+  const items = [];
+  const sep = () => h('span', { class: 'sepv', 'aria-hidden': 'true' });
+  if (state.screen === 'single') {
+    items.push(h('button', { class: 'chip new', onclick: newTradeInSingle }, icon('plus'), '新しいトレード'), sep());
+  }
+  const group = (options, key, colorOf) => options.map(([value, label]) => {
+    const on = !!t && t[key] === value;
+    const color = colorOf ? ` ${colorOf(value)}` : '';
+    return h('button', {
+      class: `chip${color}${on ? ' on' : ''}`,
+      'aria-pressed': on ? 'true' : 'false',
+      onclick: () => setTradeField(key, on ? null : value),
+    }, label);
+  });
+  items.push(...group(state.settings.symbols.map((s) => [s, s]), 'symbol'), sep());
+  items.push(...group(DIRECTIONS, 'direction'), sep());
+  items.push(...group(RESULTS, 'result', (v) => v), sep());
+  items.push(...group(RULES.map(([v, l]) => [v, `ルール${l}`]), 'rule_kept', (v) => (v ? 'win' : 'loss')), sep());
+  const n = t?.tags?.length || 0;
+  items.push(h('button', { class: `chip${n ? ' on' : ''}`, onclick: openTagSheet }, n ? `根拠 ${n}` : '＃根拠'));
+  const row = h('div', { class: 'chips more' }, items);
+  // 右にまだボタンがあるときは、右端をうすくして「横にスクロールできる」と分かるようにする
+  const updateFade = () => row.classList.toggle('more', row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
+  row.addEventListener('scroll', updateFade, { passive: true });
+  requestAnimationFrame(updateFade);
+  return row;
+}
+
+function buildComposerExtra() {
+  const d = state.draft;
+  return h('div', { class: 'composer-extra' },
+    d.sentAt ? h('div', { class: 'when' }, icon('clock'), `${fmtDateTime(d.sentAt)} の記録として送る`,
+      h('button', { class: 'linkbtn', onclick: () => { d.sentAt = null; refreshExtra(); } }, '今に戻す')) : null,
+    d.files.length ? h('div', { class: 'attach' }, d.files.map((f, i) => h('div', { class: 'th' },
+      h('img', { src: f.url, alt: '' }),
+      h('button', {
+        class: 'rm',
+        'aria-label': '画像を外す',
+        onclick: () => { URL.revokeObjectURL(f.url); d.files.splice(i, 1); refreshExtra(); },
+      }, icon('x'))))) : null);
+}
+
+function composer() {
+  const ta = h('textarea', { class: 'input', rows: '1', placeholder: 'メッセージ', 'aria-label': 'メッセージ' });
+  ta.value = state.draft.text;
+  ta.addEventListener('input', () => { state.draft.text = ta.value; autoGrow(ta); });
+  ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
+  });
+  const file = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
+  file.addEventListener('change', () => { addFiles(file.files); file.value = ''; });
+  const el = h('div', { class: 'composer' },
+    buildChips(),
+    buildComposerExtra(),
+    h('div', { class: 'crow' },
+      h('button', { class: 'iconbtn', 'aria-label': '画像を付ける', onclick: () => file.click() }, icon('image')),
+      h('button', { class: 'iconbtn', 'aria-label': '記録の日時を変える', onclick: openWhenSheet }, icon('clock')),
+      ta,
+      h('button', { class: `iconbtn sendbtn${state.sending ? ' busy' : ''}`, 'aria-label': '送信', onclick: send }, icon('send'))),
+    file);
+  requestAnimationFrame(() => autoGrow(ta));
+  return el;
+}
+
+// ---------------------------------------------------------
+// 画面：起動中・最初の設定・ログイン
+// ---------------------------------------------------------
+function bootMain() {
+  return h('main', { class: 'main center' }, h('div', { class: 'empty' }, '読み込み中…'));
+}
+
+function logoEl() {
+  return h('img', { src: 'icons/icon-192.png', alt: '' });
+}
+
+function setupMain() {
+  const url = h('input', { class: 'sinput', type: 'url', placeholder: 'https://xxxx.supabase.co', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const key = h('textarea', { class: 'sinput', rows: '3', placeholder: 'sb_publishable_… か eyJ…', autocapitalize: 'off', spellcheck: 'false' });
+  url.value = localStorage.getItem(LS.url) || '';
+  const save = () => {
+    const u = url.value.trim().replace(/\/+$/, '');
+    const k = key.value.trim();
+    if (!/^https:\/\/[^\s]+$/.test(u)) { toast('Project URL は https:// から始まるやつを入れてな'); return; }
+    if (!k) { toast('キーを入れてな'); return; }
+    localStorage.setItem(LS.url, u);
+    localStorage.setItem(LS.key, k);
+    connect(u, k);
+    go('login');
+  };
+  return h('main', { class: 'main center' },
+    h('div', { class: 'auth' },
+      h('div', { class: 'logo' }, logoEl()),
+      h('h1', {}, '最初の設定'),
+      h('p', { class: 'hint' }, 'Supabase の Project Settings → API Keys にある2つを貼ってな。最初の1回だけでいい。'),
+      h('label', { class: 'field' }, h('span', {}, 'Project URL'), url),
+      h('label', { class: 'field' }, h('span', {}, 'Publishable key（または anon key）'), key),
+      h('button', { class: 'btn', onclick: save }, '保存して次へ')));
+}
+
+function loginMain() {
+  const email = h('input', { class: 'sinput', type: 'email', name: 'email', autocomplete: 'username', placeholder: 'メールアドレス', autocapitalize: 'off' });
+  const pw = h('input', { class: 'sinput', type: 'password', name: 'password', autocomplete: 'current-password', placeholder: 'パスワード' });
+  const btn = h('button', { class: 'btn', type: 'submit' }, 'ログイン');
+  const form = h('form', {},
+    h('label', { class: 'field' }, h('span', {}, 'メールアドレス'), email),
+    h('label', { class: 'field' }, h('span', {}, 'パスワード'), pw),
+    btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!email.value || !pw.value) { toast('メールとパスワードを入れてな'); return; }
+    btn.disabled = true;
+    btn.textContent = 'ログイン中…';
+    const { data, error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pw.value });
+    btn.disabled = false;
+    btn.textContent = 'ログイン';
+    if (error) { toast(`ログインできんかった：${error.message}`); return; }
+    try {
+      await afterLogin(data.user);
+    } catch (err) {
+      fail(err, '読み込みに失敗');
+    }
+  });
+  return h('main', { class: 'main center' },
+    h('div', { class: 'auth' },
+      h('div', { class: 'logo' }, logoEl()),
+      h('h1', {}, 'ログイン'),
+      h('p', { class: 'hint' }, 'Supabase で作ったアカウントでログインしてな。'),
+      form,
+      h('button', { class: 'sbtn muted', style: 'margin-top:12px', onclick: resetConnection }, '接続設定をやり直す')));
+}
+
+// ---------------------------------------------------------
+// 画面：一覧型・区切り型（共通の上のバー）
+// ---------------------------------------------------------
+function viewSeg() {
+  return h('div', { class: 'seg', role: 'group', 'aria-label': '表示の切り替え' },
+    h('button', { class: state.view === 'list' ? 'on' : '', 'aria-pressed': String(state.view === 'list'), onclick: () => setView('list') }, '一覧'),
+    h('button', { class: state.view === 'single' ? 'on' : '', 'aria-pressed': String(state.view === 'single'), onclick: () => setView('single') }, '区切り'));
+}
+
+function homeTop() {
+  return h('header', { class: 'topbar' },
+    h('h1', { class: 'grow' }, 'トレードメモ'),
+    viewSeg(),
+    h('button', { class: 'iconbtn', 'aria-label': '更新', onclick: refreshCurrent }, icon('refresh')),
+    h('button', { class: 'iconbtn', 'aria-label': '設定', onclick: () => go('settings') }, icon('gear')));
+}
+
+function listMain() {
+  const main = h('main', { class: 'main' });
+  if (!state.loaded.list) {
+    main.append(h('div', { class: 'empty' }, '読み込み中…'));
+    return main;
+  }
+  if (!state.trades.length) {
+    main.append(h('div', { class: 'empty' }, 'まだトレードがない。', h('br'), '右下の＋で最初のトレードを作ろう。'));
+    return main;
+  }
+  for (const t of state.trades) {
+    main.append(h('button', { class: 'trow', onclick: () => go('talk', { tradeId: t.id }) },
+      h('div', { class: `badge ${t.result || ''}` }, RESULT_SHORT[t.result] || '・'),
+      h('div', { class: 'tbody' },
+        h('div', { class: 'ttitle' }, tradeTitle(t), tradeBadges(t, { noResult: true })),
+        h('div', { class: 'tsub' }, t.preview || 'まだメッセージがない')),
+      h('div', { class: 'tdate' }, fmtShort(t.last_message_at))));
+  }
+  if (state.tradesHasMore) {
+    main.append(h('button', {
+      class: 'morebtn',
+      onclick: async () => {
+        try { await loadTrades(false); refreshMain('keep'); } catch (e) { fail(e, '読み込みに失敗'); }
+      },
+    }, 'もっと見る'));
+  }
+  main.append(h('div', { style: 'height:90px' }));
+  return main;
+}
+
+function listFab() {
+  return h('button', {
+    class: 'fab',
+    'aria-label': '新しいトレード',
+    onclick: async () => {
+      try {
+        const t = await createTrade();
+        go('talk', { tradeId: t.id });
+      } catch (e) {
+        fail(e, '作成に失敗');
+      }
+    },
+  }, icon('plus'));
+}
+
+function singleMain() {
+  const main = h('main', { class: 'main chat' });
+  if (!state.loaded.single) {
+    main.append(h('div', { class: 'empty' }, '読み込み中…'));
+    return main;
+  }
+  if (state.singleHasMore) {
+    main.append(h('button', {
+      class: 'morebtn',
+      onclick: async () => {
+        try { await loadSingle(false); refreshMain('prepend'); } catch (e) { fail(e, '読み込みに失敗'); }
+      },
+    }, '前のトレードを読み込む'));
+  }
+  if (!state.singleTrades.length) {
+    main.append(h('div', { class: 'empty' }, 'メッセージを送ると、最初のトレードが始まる。'));
+    return main;
+  }
+  for (const t of state.singleTrades) {
+    main.append(h('div', { class: 'tdiv' },
+      h('button', { class: 'tdivbtn', 'aria-label': `${tradeTitle(t)}を開く`, onclick: () => go('talk', { tradeId: t.id }) },
+        h('span', { class: 'tdivttl' }, tradeTitle(t)), tradeBadges(t))));
+    const msgs = messagesByTrade.get(t.id) || [];
+    if (!msgs.length) main.append(h('div', { class: 'tempty' }, 'まだ何もない'));
+    main.append(...renderMessages(msgs));
+  }
+  return main;
+}
+
+// ---------------------------------------------------------
+// 画面：トレード1つのトーク
+// ---------------------------------------------------------
+function talkTop() {
+  const t = tradesById.get(state.talkTradeId);
+  return h('header', { class: 'topbar' },
+    h('button', { class: 'iconbtn', 'aria-label': '戻る', onclick: back }, icon('back')),
+    h('div', { class: 'ttl' },
+      h('h1', {}, t ? tradeTitle(t) : 'トレード'),
+      t && (t.result || t.rule_kept != null || t.tags?.length) ? h('div', { class: 'badges' }, tradeBadges(t)) : null),
+    h('button', { class: 'iconbtn', 'aria-label': 'メニュー', onclick: () => openTradeMenu(t) }, icon('more')));
+}
+
+function talkMain() {
+  const main = h('main', { class: 'main chat' });
+  const msgs = messagesByTrade.get(state.talkTradeId);
+  if (!msgs) main.append(h('div', { class: 'empty' }, '読み込み中…'));
+  else if (!msgs.length) main.append(h('div', { class: 'empty' }, 'このトレードのことを書こう。', h('br'), '写真も何枚でも付けられる。'));
+  else main.append(...renderMessages(msgs));
+  return main;
+}
+
+// ---------------------------------------------------------
+// 画面：設定
+// ---------------------------------------------------------
+function settingsTop() {
+  return h('header', { class: 'topbar' },
+    h('button', { class: 'iconbtn', 'aria-label': '戻る', onclick: back }, icon('back')),
+    h('h1', {}, '設定'));
+}
+
+function listEditor(title, arr, example) {
+  const input = h('input', { class: 'sinput', placeholder: `追加する（例：${example}）`, enterkeyhint: 'done' });
+  const add = async () => {
+    const v = input.value.trim().replace(/^#/, '');
+    if (!v || arr.includes(v)) return;
+    arr.push(v);
+    await saveSettings();
+    refreshMain('keep');
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  return h('section', { class: 'card' },
+    h('h2', {}, title),
+    arr.length
+      ? h('div', { class: 'tagwrap' }, arr.map((v, i) => h('span', { class: 'chip static' }, v,
+        h('button', {
+          class: 'chipx',
+          'aria-label': `${v}を削除`,
+          onclick: async () => { arr.splice(i, 1); await saveSettings(); refreshMain('keep'); },
+        }, icon('x')))))
+      : h('p', { class: 'hint' }, 'まだない'),
+    h('div', { class: 'addrow' }, input, h('button', { class: 'btn small', onclick: add }, '追加')));
+}
+
+function settingsMain() {
+  return h('main', { class: 'main' },
+    listEditor('根拠タグ', state.settings.tags, 'FVG'),
+    listEditor('銘柄', state.settings.symbols, 'NQ'),
+    h('section', { class: 'card' }, h('h2', {}, '表示（開いたときは前回の表示になる）'), viewSeg()),
+    h('section', { class: 'card' },
+      h('h2', {}, 'アカウント'),
+      h('p', { class: 'kv' }, state.user?.email || ''),
+      h('button', { class: 'btn ghost', onclick: logout }, 'ログアウト')),
+    h('section', { class: 'card' },
+      h('h2', {}, '接続先'),
+      h('p', { class: 'kv small' }, localStorage.getItem(LS.url) || ''),
+      h('button', { class: 'btn danger', onclick: resetConnection }, '接続設定をやり直す')),
+    h('p', { class: 'ver' }, `トレードメモ v${APP_VERSION}`));
+}
+
+// ---------------------------------------------------------
+// ログイン・接続
+// ---------------------------------------------------------
+function connect(url, key) {
+  sb = createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
+  sb.auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_OUT' && state.user) {
+      state.user = null;
+      go('login');
+    }
+  });
+}
+
+async function afterLogin(user) {
+  state.user = user;
+  $toast.classList.remove('show');
+  await loadSettings();
+  go(state.view === 'single' ? 'single' : 'list');
+}
+
+async function logout() {
+  const ok = await confirmSheet('ログアウトする？', 'ログアウト');
+  if (!ok) return;
+  await sb.auth.signOut();
+  state.user = null;
+  tradesById.clear();
+  messagesByTrade.clear();
+  state.trades = [];
+  state.singleTrades = [];
+  state.loaded = { list: false, single: false };
+  go('login');
+}
+
+async function resetConnection() {
+  const ok = await confirmSheet('接続設定（Project URL とキー）を消して、最初からやり直す？', 'やり直す');
+  if (!ok) return;
+  try { if (sb) await sb.auth.signOut(); } catch { /* 何もしない */ }
+  localStorage.removeItem(LS.url);
+  localStorage.removeItem(LS.key);
+  location.reload();
+}
+
+// ---------------------------------------------------------
+// 起動
+// ---------------------------------------------------------
+function registerSW() {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW', e));
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.user && !state.sending && !$layer.firstChild) refreshCurrent();
+});
+
+async function boot() {
+  registerSW();
+  render();
+  const url = localStorage.getItem(LS.url);
+  const key = localStorage.getItem(LS.key);
+  if (!url || !key) { go('setup'); return; }
+  try {
+    connect(url, key);
+    const { data } = await sb.auth.getSession();
+    if (!data.session) { go('login'); return; }
+    await afterLogin(data.session.user);
+  } catch (e) {
+    fail(e, '起動に失敗');
+    go('login');
+  }
+}
+
+boot();
