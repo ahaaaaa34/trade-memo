@@ -390,9 +390,10 @@ button:disabled { opacity: 0.45; cursor: default; }
   display: block;
   width: 100%;
   text-align: center;
-  padding: 34px 4px 4px;
+  padding: 20px 4px 0;
   border: 0;
   background: transparent;
+  border-radius: 20px;
 }
 .session-date {
   display: flex;
@@ -413,32 +414,26 @@ button:disabled { opacity: 0.45; cursor: default; }
 .session-title {
   font-family: var(--serif);
   font-feature-settings: "palt";
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  margin: 14px 0 12px;
-  line-height: 1.1;
+  margin: 6px 0 6px;
+  line-height: 1.15;
 }
-.session-title.none { color: var(--sub); font-size: 22px; }
+.session-title.none { color: var(--sub); font-size: 20px; }
 .session-title .dir {
   font-family: var(--sans);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0.16em;
   color: var(--sub);
-  margin-left: 12px;
-  vertical-align: 5px;
+  margin-left: 10px;
+  vertical-align: 4px;
 }
-.session-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-top: 12px;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  color: var(--accent);
-}
-.session-open .ic { width: 15px; height: 15px; }
+/* 区切り型：見出しを押すとそのトレードが開く（右の › が目印） */
+.session-chev { width: 18px; height: 18px; color: var(--accent); vertical-align: 1px; margin-left: 4px; }
+/* 見出しのすぐ下の記録は、上の空きを小さく */
+.session + .entry { margin-top: 14px; }
 
 /* =========================================================
    記録（メッセージ）：真ん中揃え・画像は横スクロール
@@ -469,7 +464,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   letter-spacing: 0.16em;
   color: var(--sub);
   font-variant-numeric: tabular-nums;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 /* 1回で送った記録 = 1枚のカード（画像と文章のセットが一目で分かるように） */

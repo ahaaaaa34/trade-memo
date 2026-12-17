@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1000,9 +1000,12 @@ function sessionHead(t, { link = false } = {}) {
   const wd = d.getDay();
   const date = h('div', { class: 'session-date' },
     h('span', {}, `${d.getMonth() + 1}月${d.getDate()}日 `, h('span', { class: wdClass(wd).trim() }, `${WD[wd]}曜日`)));
+  const chev = link ? icon('right') : null;
+  if (chev) chev.classList.add('session-chev');
   const title = h('h2', { class: `session-title${t.symbol ? '' : ' none'}` },
     t.symbol || '銘柄なし',
-    t.direction ? h('span', { class: 'dir' }, dirLabel(t.direction)) : null);
+    t.direction ? h('span', { class: 'dir' }, dirLabel(t.direction)) : null,
+    chev);
   const badges = tradeBadges(t);
   const parts = [date, title, badges.length ? h('div', { class: 'badges center' }, badges) : null];
   if (!link) return h('header', { class: 'session' }, parts);
@@ -1010,7 +1013,7 @@ function sessionHead(t, { link = false } = {}) {
     class: 'session link',
     'aria-label': `${tradeTitle(t)}を開く`,
     onclick: () => go('talk', { tradeId: t.id }),
-  }, parts, h('span', { class: 'session-open' }, 'このトレードを開く', icon('right')));
+  }, parts);
 }
 
 function daySepEl(v) {
