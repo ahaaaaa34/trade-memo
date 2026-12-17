@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1055,6 +1055,12 @@ function renderEntry(m) {
 
 function renderReel(m, imgs) {
   const reel = h('div', { class: `reel${imgs.length === 1 ? ' single' : ''}` });
+  // いちばん横長の画像がまるごと入る高さにする（大きさが分からん画像は 4:3 として計算）
+  const maxAr = Math.min(1.9, Math.max(...imgs.map((p) => {
+    const d = m.pending ? null : dimsOf(p);
+    return d ? d.w / d.h : 4 / 3;
+  })));
+  reel.style.setProperty('--max-ar', maxAr.toFixed(4));
   imgs.forEach((p, i) => {
     const shot = h('button', {
       class: 'shot',

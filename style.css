@@ -479,10 +479,17 @@ button:disabled { opacity: 0.45; cursor: default; }
   border-radius: 22px;
   box-shadow: var(--shadow-card);
   overflow: hidden;
+  container-type: inline-size;
 }
 
-/* 画像の列（カードの内側）。はみ出した分は横スクロールで、1枚ずつピタッと止まる */
+/*
+  画像の列（カードの内側）。はみ出した分は横スクロールで、1枚ずつピタッと止まる。
+  列の高さは、いちばん横長の画像がまるごと入る高さ（--max-ar は app.js が入れる）。低くなりすぎないように 6 割まで。
+*/
 .reel {
+  --max-w: min(calc(100cqw - 52px), 640px);
+  --max-ar: 1.3333;
+  --h: clamp(calc(var(--reel-h) * 0.6), calc(var(--max-w) / var(--max-ar)), var(--reel-h));
   display: flex;
   gap: 8px;
   overflow-x: auto;
@@ -499,8 +506,8 @@ button:disabled { opacity: 0.45; cursor: default; }
   --ar: 1.3333;
   position: relative;
   flex: none;
-  height: var(--reel-h);
-  width: clamp(calc(var(--reel-h) * 0.62), calc(var(--reel-h) * var(--ar)), min(calc(100% - 32px), 640px));
+  height: var(--h);
+  width: clamp(calc(var(--h) * 0.45), calc(var(--h) * var(--ar)), var(--max-w));
   border-radius: 14px;
   overflow: hidden;
   scroll-snap-align: start;
