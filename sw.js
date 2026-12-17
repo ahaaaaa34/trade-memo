@@ -1,7 +1,7 @@
 // トレードメモ：オフラインでも画面だけは開けるようにする
 // アプリを更新したら CACHE の数字を上げる
 
-const CACHE = 'trade-memo-v2';
+const CACHE = 'trade-memo-v3';
 const SHELL = [
   './',
   './index.html',
@@ -51,8 +51,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // ライブラリ（バージョン固定）：一回読んだら保存しておいたものを使う
-  if (url.hostname === 'cdn.jsdelivr.net') {
+  // ライブラリ（バージョン固定）とフォント：一回読んだら保存しておいたものを使う
+  if (url.hostname === 'cdn.jsdelivr.net' || url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
     event.respondWith(
       caches.match(req).then((hit) => hit || fetch(req).then((res) => {
         if (res.ok) {

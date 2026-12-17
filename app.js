@@ -1,20 +1,19 @@
 // =========================================================
 // トレードメモ PWA
-// LINEみたいに「写真＋文字」を送って、トレードごとにまとめて残す。
+// 写真＋文字を送って、トレードごとにまとめて残す。
 // データは Supabase（トレード記録・画像）に保存する。
 // =========================================================
 
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.2.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
 const DIRECTIONS = [['long', 'ロング'], ['short', 'ショート']];
 const RESULTS = [['win', '勝ち'], ['loss', '負け'], ['be', '建値']];
 const RULES = [[true, '守れた'], [false, '守れんかった']];
-const RESULT_SHORT = { win: '勝', loss: '負', be: '建' };
 const PAGE = 30;
 const LONG_PRESS_MS = 450;
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
@@ -40,9 +39,9 @@ const state = {
   sending: false,
 };
 
-const tradesById = new Map();   // トレードID → トレード（一覧型と区切り型で同じものを使う）
+const tradesById = new Map();      // トレードID → トレード（一覧型と区切り型で同じものを使う）
 const messagesByTrade = new Map(); // トレードID → メッセージ（日時の古い順）
-const urlCache = new Map();     // 画像パス → { url, exp }
+const urlCache = new Map();        // 画像パス → { url, exp }
 
 // ---------------------------------------------------------
 // 小さい道具
@@ -68,13 +67,13 @@ function h(tag, props = {}, ...children) {
 const ICON = {
   back: '<path d="M15 18l-6-6 6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
-  send: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+  send: '<path d="M5 12h13"/><path d="M13 6l6 6-6 6"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
-  more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
+  more: '<circle cx="5" cy="12" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="19" cy="12" r="1.1"/>',
   x: '<path d="M18 6L6 18M6 6l12 12"/>',
-  refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+  refresh: '<path d="M21 4v6h-6"/><path d="M20.5 10A8.5 8.5 0 1 0 19 16.5"/>',
   left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 18l6-6-6-6"/>',
 };
@@ -108,57 +107,67 @@ function fail(e, label) {
 
 const pad = (n) => String(n).padStart(2, '0');
 function dayKey(v) { const d = new Date(v); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
-// 日付の区切り（日曜は赤、土曜は青）
-function daySepEl(v) {
-  const d = new Date(v);
-  const y = d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}年` : '';
-  const wd = d.getDay();
-  const cls = wd === 0 ? 'wd sun' : wd === 6 ? 'wd sat' : 'wd';
-  return h('div', { class: 'daysep' },
-    h('span', {}, `${y}${d.getMonth() + 1}月${d.getDate()}日`, h('span', { class: cls }, `(${WD[wd]})`)));
-}
 function fmtTime(v) { const d = new Date(v); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 function fmtDateTime(v) { const d = new Date(v); return `${d.getMonth() + 1}/${d.getDate()} ${fmtTime(v)}`; }
-function fmtShort(v) {
-  if (!v) return '';
-  const d = new Date(v);
-  return dayKey(v) === dayKey(new Date()) ? fmtTime(v) : `${d.getMonth() + 1}/${d.getDate()}`;
-}
 function toLocalInput(v) {
   const d = new Date(v);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 function fromLocalInput(v) { return new Date(v).toISOString(); }
+function wdClass(wd) { return wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''; }
 
 function autoGrow(ta) {
   ta.style.height = 'auto';
   ta.style.height = `${Math.min(ta.scrollHeight, 140)}px`;
 }
 
+/** 画像のファイル名に入れた幅と高さ（例：…_1920x1341.webp） */
+function dimsOf(path) {
+  const m = /_(\d+)x(\d+)\.(webp|jpe?g|png)$/i.exec(path || '');
+  return m ? { w: Number(m[1]), h: Number(m[2]) } : null;
+}
+
 // ---------------------------------------------------------
 // トレードの表示用
 // ---------------------------------------------------------
+const dirLabel = (d) => (d === 'long' ? 'ロング' : d === 'short' ? 'ショート' : '');
+
 function tradeTitle(t) {
   const d = new Date(t.started_at || t.created_at);
   const parts = [`${d.getMonth() + 1}/${d.getDate()}`];
   if (t.symbol) parts.push(t.symbol);
-  if (t.direction) parts.push(t.direction === 'long' ? 'ロング' : 'ショート');
+  if (t.direction) parts.push(dirLabel(t.direction));
   if (parts.length === 1) parts.push('のトレード');
   return parts.join(' ');
 }
 
-function tradeBadges(t, { noResult = false } = {}) {
+function tradeBadges(t) {
   const b = [];
-  if (!noResult && t.result) b.push(h('span', { class: `mini ${t.result}` }, RESULTS.find((r) => r[0] === t.result)[1]));
+  if (t.result) b.push(h('span', { class: `mini dot ${t.result}` }, RESULTS.find((r) => r[0] === t.result)[1]));
   if (t.rule_kept === true) b.push(h('span', { class: 'mini win' }, 'ルール○'));
   if (t.rule_kept === false) b.push(h('span', { class: 'mini loss' }, 'ルール×'));
-  for (const tag of t.tags || []) b.push(h('span', { class: 'mini' }, `#${tag}`));
+  for (const tag of t.tags || []) b.push(h('span', { class: 'mini tag' }, `#${tag}`));
   return b;
+}
+
+// 保存中の項目（サーバーから古い値が返ってきても上書きせんように覚えておく）
+const savingFields = new Map(); // トレードID → Map(項目名 → 保存中の数)
+
+function markSaving(id, key, delta) {
+  if (!savingFields.has(id)) savingFields.set(id, new Map());
+  const m = savingFields.get(id);
+  const n = (m.get(key) || 0) + delta;
+  if (n > 0) m.set(key, n); else m.delete(key);
 }
 
 function canon(t) {
   const c = tradesById.get(t.id);
-  if (c) return Object.assign(c, t);
+  if (c) {
+    const saving = savingFields.get(t.id);
+    const incoming = { ...t };
+    if (saving) for (const key of saving.keys()) delete incoming[key];
+    return Object.assign(c, incoming);
+  }
   tradesById.set(t.id, t);
   return t;
 }
@@ -211,6 +220,7 @@ function touchTrade(id) {
     t.last_message_at = t.created_at;
     t.preview = '';
   }
+  t.cover = l.find((x) => x.images.length)?.images[0] || null;
 }
 
 // ---------------------------------------------------------
@@ -244,15 +254,15 @@ async function hydrateImages(root) {
   }
 }
 
-function stickOnLoad(e) {
-  const m = e.target.closest('.main');
+function stickToBottom(el) {
+  const m = el.closest('.main');
   if (m && m.dataset.stick) m.scrollTop = m.scrollHeight;
 }
 
 async function uploadImage(f, tradeId) {
-  const blob = await compressImage(f.file);
+  const { blob, width, height } = await compressImage(f.file);
   const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
-  const path = `${state.user.id}/${tradeId}/${crypto.randomUUID()}.${ext}`;
+  const path = `${state.user.id}/${tradeId}/${crypto.randomUUID()}_${width}x${height}.${ext}`;
   const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type, upsert: false });
   if (error) throw error;
   urlCache.set(path, { url: f.url, exp: Infinity });
@@ -319,12 +329,13 @@ function refreshChips() {
 function refreshExtra() {
   const old = $app.querySelector('.composer-extra');
   if (old) old.replaceWith(buildComposerExtra());
+  updateSendState();
 }
 
 function refreshChrome() {
   refreshChips();
   refreshTop();
-  if (state.screen === 'single') refreshMain('keep');
+  if (state.screen === 'single' || state.screen === 'talk') refreshMain('keep');
 }
 
 function applyScroll(main, mode, prev) {
@@ -435,6 +446,21 @@ async function saveSettings() {
   if (error) fail(error, '設定の保存に失敗');
 }
 
+/** 一覧のサムネイル用に、各トレードの最初の画像を探す */
+async function loadCovers(trades) {
+  const ids = trades.map((t) => t.id);
+  if (!ids.length) return;
+  const { data, error } = await sb.from('messages').select('trade_id,images')
+    .in('trade_id', ids)
+    .order('sent_at', { ascending: true });
+  if (error) return;
+  const cover = new Map();
+  for (const r of data || []) {
+    if (!cover.has(r.trade_id) && r.images && r.images.length) cover.set(r.trade_id, r.images[0]);
+  }
+  for (const t of trades) t.cover = cover.get(t.id) || null;
+}
+
 async function loadTrades(reset) {
   const from = reset ? 0 : state.trades.length;
   const { data, error } = await sb.from('trades').select('*')
@@ -442,6 +468,7 @@ async function loadTrades(reset) {
     .range(from, from + PAGE);
   if (error) throw error;
   const page = data.slice(0, PAGE).map(canon);
+  await loadCovers(page);
   state.trades = reset ? page : [...state.trades, ...page];
   state.tradesHasMore = data.length > PAGE;
   state.loaded.list = true;
@@ -536,7 +563,9 @@ async function setTradeField(key, value) {
     const before = t[key];
     t[key] = value;
     refreshChrome();
+    markSaving(t.id, key, 1);
     const { error } = await sb.from('trades').update({ [key]: value }).eq('id', t.id);
+    markSaving(t.id, key, -1);
     if (error) {
       t[key] = before;
       refreshChrome();
@@ -554,7 +583,9 @@ async function toggleTag(tag) {
     const before = [...(t.tags || [])];
     t.tags = before.includes(tag) ? before.filter((x) => x !== tag) : [...before, tag];
     refreshChrome();
+    markSaving(t.id, 'tags', 1);
     const { error } = await sb.from('trades').update({ tags: t.tags }).eq('id', t.id);
+    markSaving(t.id, 'tags', -1);
     if (error) {
       t.tags = before;
       refreshChrome();
@@ -612,13 +643,18 @@ function addFiles(fileList) {
 
 function setPendingNote(m, note) {
   m.note = note;
-  const el = $app.querySelector(`[data-mid="${m.id}"] .meta`);
+  const el = $app.querySelector(`[data-mid="${m.id}"] .entry-time`);
   if (el) el.textContent = note;
 }
 
 function setSendBusy(busy) {
   const btn = $app.querySelector('.sendbtn');
   if (btn) btn.classList.toggle('busy', busy);
+}
+
+function updateSendState() {
+  const btn = $app.querySelector('.sendbtn');
+  if (btn) btn.classList.toggle('idle', !state.draft.text.trim() && !state.draft.files.length);
 }
 
 async function send() {
@@ -672,6 +708,7 @@ async function send() {
     setSendBusy(false);
     refreshMain('bottom');
     refreshChips();
+    refreshTop();
   }
 }
 
@@ -719,7 +756,7 @@ function openEditSheet(m) {
       drawImgs();
     },
   });
-  const imgsBox = h('div', { class: 'attach' });
+  const imgsBox = h('div', { class: 'attach', style: 'padding-left:0' });
   function drawImgs() {
     imgsBox.replaceChildren(
       ...ed.keep.map((p, i) => {
@@ -809,7 +846,7 @@ function confirmSheet(title, okLabel) {
     let answered = false;
     const answer = (v) => { if (!answered) { answered = true; resolve(v); } };
     openSheet(h('div', { class: 'sheet' },
-      h('p', { class: 'stitle', style: 'white-space:pre-line' }, title),
+      h('p', { class: 'stitle', style: 'white-space:pre-line;font-size:17px' }, title),
       h('button', { class: 'sbtn danger', onclick: () => { answer(true); closeSheet(); } }, okLabel),
       h('button', { class: 'sbtn muted', onclick: () => { answer(false); closeSheet(); } }, 'キャンセル')),
     () => answer(false));
@@ -820,8 +857,8 @@ function openWhenSheet() {
   const dt = h('input', { type: 'datetime-local', class: 'sinput' });
   dt.value = toLocalInput(state.draft.sentAt || new Date());
   openSheet(h('div', { class: 'sheet' },
-    h('p', { class: 'stitle' }, '何時の記録として送る？'),
-    h('p', { class: 'hint' }, 'ふだんは送った時間になる。昨日のトレードを今書くときとかに変えてな。'),
+    h('p', { class: 'stitle' }, '記録の日時'),
+    h('p', { class: 'hint', style: 'text-align:center' }, 'ふだんは送った時間になる。昨日のトレードを今書くときとかに変えてな。'),
     dt,
     h('button', {
       class: 'btn',
@@ -859,7 +896,7 @@ function openTagSheet() {
       tags.length
         ? h('div', { class: 'tagwrap' }, tags.map((tag) => {
           const on = !!t?.tags?.includes(tag);
-          return h('button', { class: `chip${on ? ' on' : ''}`, onclick: () => toggleTag(tag).then(draw) }, `#${tag}`);
+          return h('button', { class: `cpill${on ? ' on' : ''}`, onclick: () => toggleTag(tag).then(draw) }, `#${tag}`);
         }))
         : h('p', { class: 'hint', style: 'text-align:center' }, 'まだタグがない。下で追加してな。'),
       h('div', { class: 'addrow' }, input, h('button', { class: 'btn small', onclick: add }, '追加')),
@@ -874,7 +911,7 @@ function openTradeMenu(t) {
 }
 
 // ---------------------------------------------------------
-// 画像ビューア
+// 画像ビューア（左右にスワイプで次の画像・タップで拡大）
 // ---------------------------------------------------------
 function openViewer(paths, index) {
   let i = index;
@@ -892,18 +929,33 @@ function openViewer(paths, index) {
       fail(e, '画像の読み込みに失敗');
     }
   };
+  const move = (d) => {
+    if (paths.length < 2) return;
+    i = (i + d + paths.length) % paths.length;
+    show();
+  };
   const body = h('div', { class: 'vbody' }, img);
   img.addEventListener('click', () => viewer.classList.toggle('zoom'));
+  let sx = null;
+  body.addEventListener('touchstart', (e) => {
+    sx = !viewer.classList.contains('zoom') && e.touches.length === 1 ? e.touches[0].clientX : null;
+  }, { passive: true });
+  body.addEventListener('touchend', (e) => {
+    if (sx == null) return;
+    const dx = e.changedTouches[0].clientX - sx;
+    sx = null;
+    if (Math.abs(dx) > 50) move(dx < 0 ? 1 : -1);
+  });
   viewer.append(
     h('div', { class: 'vbar' },
-      h('span', { style: 'width:40px' }),
+      h('span'),
       count,
       h('button', { class: 'iconbtn', 'aria-label': '閉じる', onclick: () => $layer.replaceChildren() }, icon('x'))),
     body,
     h('div', { class: 'vnav' },
-      h('button', { class: 'iconbtn', 'aria-label': '前の画像', disabled: paths.length < 2, onclick: () => { i = (i - 1 + paths.length) % paths.length; show(); } }, icon('left')),
-      h('span', { class: 'vhint' }, 'タップで拡大／戻す'),
-      h('button', { class: 'iconbtn', 'aria-label': '次の画像', disabled: paths.length < 2, onclick: () => { i = (i + 1) % paths.length; show(); } }, icon('right'))),
+      h('button', { class: 'iconbtn', 'aria-label': '前の画像', disabled: paths.length < 2, onclick: () => move(-1) }, icon('left')),
+      h('span', { class: 'vhint' }, 'タップで拡大 ・ 左右にスワイプ'),
+      h('button', { class: 'iconbtn', 'aria-label': '次の画像', disabled: paths.length < 2, onclick: () => move(1) }, icon('right'))),
   );
   $layer.replaceChildren(viewer);
   show();
@@ -933,6 +985,7 @@ function attachLongPress(el, fn) {
     if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) clear();
   });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => el.addEventListener(t, clear));
+  el.addEventListener('scroll', clear, true);
   el.addEventListener('click', (e) => {
     if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; }
   }, true);
@@ -940,44 +993,85 @@ function attachLongPress(el, fn) {
 }
 
 // ---------------------------------------------------------
-// 部品：メッセージ
+// 部品：トレードの見出し・日付の区切り
 // ---------------------------------------------------------
-function renderMessages(msgs) {
+function sessionHead(t, { link = false } = {}) {
+  const d = new Date(t.started_at || t.created_at);
+  const wd = d.getDay();
+  const date = h('div', { class: 'session-date' },
+    h('span', {}, `${d.getMonth() + 1}月${d.getDate()}日 `, h('span', { class: wdClass(wd).trim() }, `${WD[wd]}曜日`)));
+  const title = h('h2', { class: `session-title${t.symbol ? '' : ' none'}` },
+    t.symbol || '銘柄なし',
+    t.direction ? h('span', { class: 'dir' }, dirLabel(t.direction)) : null);
+  const badges = tradeBadges(t);
+  const parts = [date, title, badges.length ? h('div', { class: 'badges center' }, badges) : null];
+  if (!link) return h('header', { class: 'session' }, parts);
+  return h('button', {
+    class: 'session link',
+    'aria-label': `${tradeTitle(t)}を開く`,
+    onclick: () => go('talk', { tradeId: t.id }),
+  }, parts, h('span', { class: 'session-open' }, 'このトレードを開く', icon('right')));
+}
+
+function daySepEl(v) {
+  const d = new Date(v);
+  const y = d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}年` : '';
+  const wd = d.getDay();
+  return h('div', { class: 'daysep' },
+    h('span', {}, `${y}${d.getMonth() + 1}月${d.getDate()}日 `, h('span', { class: `wd${wdClass(wd)}` }, `${WD[wd]}曜日`)));
+}
+
+// ---------------------------------------------------------
+// 部品：記録（真ん中揃え・画像は横スクロール）
+// ---------------------------------------------------------
+/** skipDay：トレードの見出しと同じ日なら、最初の日付の区切りは出さない */
+function renderEntries(msgs, skipDay = null) {
   const out = [];
-  let lastDay = '';
+  let lastDay = skipDay;
   for (const m of msgs) {
     const day = dayKey(m.sent_at);
     if (day !== lastDay) {
       out.push(daySepEl(m.sent_at));
       lastDay = day;
     }
-    out.push(renderMessage(m));
+    out.push(renderEntry(m));
   }
   return out;
 }
 
-function renderMessage(m) {
+function renderEntry(m) {
   const imgs = m.pending ? m.localImages : m.images;
-  const wrap = h('div', { class: `msg${m.pending ? ' pending' : ''}`, dataset: { mid: m.id } });
-  if (imgs.length) {
-    wrap.append(h('div', { class: `imgs${imgs.length === 1 ? ' one' : ''}` },
-      imgs.map((p, i) => {
-        const img = h('img', { alt: `画像${i + 1}`, draggable: 'false' });
-        img.addEventListener('load', stickOnLoad);
-        if (m.pending) img.src = p;
-        else img.dataset.path = p;
-        return h('button', {
-          class: 'imgbtn',
-          'aria-label': `画像${i + 1}を大きく見る`,
-          onclick: () => { if (!m.pending) openViewer(m.images, i); },
-        }, img);
-      })));
-  }
-  if (m.body) wrap.append(h('div', { class: 'bubble' }, m.body));
-  wrap.append(h('div', { class: 'meta' },
-    m.pending ? (m.note || '送信中…') : `${fmtTime(m.sent_at)}${m.edited ? '・編集済' : ''}`));
-  if (!m.pending) attachLongPress(wrap, () => openMessageMenu(m));
-  return wrap;
+  const el = h('article', { class: `entry${m.pending ? ' pending' : ''}`, dataset: { mid: m.id } });
+  el.append(h('div', { class: 'entry-time' },
+    m.pending ? (m.note || '送信中…') : `${fmtTime(m.sent_at)}${m.edited ? '  ·  編集済' : ''}`));
+  if (imgs.length) el.append(renderReel(m, imgs));
+  if (m.body) el.append(h('div', { class: 'entry-text' }, m.body));
+  if (!m.pending) attachLongPress(el, () => openMessageMenu(m));
+  return el;
+}
+
+function renderReel(m, imgs) {
+  const reel = h('div', { class: `reel${imgs.length === 1 ? ' single' : ''}` });
+  imgs.forEach((p, i) => {
+    const shot = h('button', {
+      class: 'shot',
+      'aria-label': `画像${i + 1}を大きく見る`,
+      onclick: () => { if (!m.pending) openViewer(m.images, i); },
+    });
+    const dims = m.pending ? null : dimsOf(p);
+    if (dims) shot.style.setProperty('--ar', (dims.w / dims.h).toFixed(4));
+    const img = h('img', { alt: `画像${i + 1}`, draggable: 'false' });
+    img.addEventListener('load', () => {
+      if (!dims && img.naturalWidth) shot.style.setProperty('--ar', (img.naturalWidth / img.naturalHeight).toFixed(4));
+      stickToBottom(img);
+    });
+    if (m.pending) img.src = p;
+    else img.dataset.path = p;
+    shot.append(img);
+    if (imgs.length > 1) shot.append(h('span', { class: 'count' }, `${i + 1} / ${imgs.length}`));
+    reel.append(shot);
+  });
+  return reel;
 }
 
 // ---------------------------------------------------------
@@ -986,25 +1080,25 @@ function renderMessage(m) {
 function buildChips() {
   const t = targetTrade();
   const items = [];
-  const sep = () => h('span', { class: 'sepv', 'aria-hidden': 'true' });
   if (state.screen === 'single') {
-    items.push(h('button', { class: 'chip new', onclick: newTradeInSingle }, icon('plus'), '新しいトレード'), sep());
+    items.push(h('button', { class: 'cpill accent', onclick: newTradeInSingle }, icon('plus'), '新しいトレード'));
   }
-  const group = (options, key, colorOf) => options.map(([value, label]) => {
-    const on = !!t && t[key] === value;
-    const color = colorOf ? ` ${colorOf(value)}` : '';
-    return h('button', {
-      class: `chip${color}${on ? ' on' : ''}`,
-      'aria-pressed': on ? 'true' : 'false',
-      onclick: () => setTradeField(key, on ? null : value),
-    }, label);
-  });
-  items.push(...group(state.settings.symbols.map((s) => [s, s]), 'symbol'), sep());
-  items.push(...group(DIRECTIONS, 'direction'), sep());
-  items.push(...group(RESULTS, 'result', (v) => v), sep());
-  items.push(...group(RULES.map(([v, l]) => [v, `ルール${l}`]), 'rule_kept', (v) => (v ? 'win' : 'loss')), sep());
+  const group = (label, options, key, colorOf, showLabel = false) => h('div', { class: 'cgroup', role: 'group', 'aria-label': label },
+    showLabel ? h('span', { class: 'clabel' }, label) : null,
+    options.map(([value, text]) => {
+      const on = !!t && t[key] === value;
+      return h('button', {
+        class: `${colorOf ? colorOf(value) : ''}${on ? ' on' : ''}`,
+        'aria-pressed': on ? 'true' : 'false',
+        onclick: () => setTradeField(key, on ? null : value),
+      }, text);
+    }));
+  items.push(group('銘柄', state.settings.symbols.map((s) => [s, s]), 'symbol'));
+  items.push(group('方向', DIRECTIONS, 'direction'));
+  items.push(group('結果', RESULTS, 'result', (v) => v));
+  items.push(group('ルール', RULES, 'rule_kept', (v) => (v ? 'win' : 'loss'), true));
   const n = t?.tags?.length || 0;
-  items.push(h('button', { class: `chip${n ? ' on' : ''}`, onclick: openTagSheet }, n ? `根拠 ${n}` : '＃根拠'));
+  items.push(h('button', { class: `cpill${n ? ' on' : ''}`, onclick: openTagSheet }, n ? `# 根拠 ${n}` : '# 根拠'));
   const row = h('div', { class: 'chips more' }, items);
   // 右にまだボタンがあるときは、右端をうすくして「横にスクロールできる」と分かるようにする
   const updateFade = () => row.classList.toggle('more', row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
@@ -1028,14 +1122,15 @@ function buildComposerExtra() {
 }
 
 function composer() {
-  const ta = h('textarea', { class: 'input', rows: '1', placeholder: 'メッセージ', 'aria-label': 'メッセージ' });
+  const ta = h('textarea', { class: 'input', rows: '1', placeholder: 'メモを書く', 'aria-label': 'メッセージ' });
   ta.value = state.draft.text;
-  ta.addEventListener('input', () => { state.draft.text = ta.value; autoGrow(ta); });
+  ta.addEventListener('input', () => { state.draft.text = ta.value; autoGrow(ta); updateSendState(); });
   ta.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
   });
   const file = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
   file.addEventListener('change', () => { addFiles(file.files); file.value = ''; });
+  const idle = !state.draft.text.trim() && !state.draft.files.length;
   const el = h('div', { class: 'composer' },
     buildChips(),
     buildComposerExtra(),
@@ -1043,7 +1138,7 @@ function composer() {
       h('button', { class: 'iconbtn', 'aria-label': '画像を付ける', onclick: () => file.click() }, icon('image')),
       h('button', { class: 'iconbtn', 'aria-label': '記録の日時を変える', onclick: openWhenSheet }, icon('clock')),
       ta,
-      h('button', { class: `iconbtn sendbtn${state.sending ? ' busy' : ''}`, 'aria-label': '送信', onclick: send }, icon('send'))),
+      h('button', { class: `iconbtn sendbtn${idle ? ' idle' : ''}${state.sending ? ' busy' : ''}`, 'aria-label': '送信', onclick: send }, icon('send'))),
     file);
   requestAnimationFrame(() => autoGrow(ta));
   return el;
@@ -1056,8 +1151,12 @@ function bootMain() {
   return h('main', { class: 'main center' }, h('div', { class: 'empty' }, '読み込み中…'));
 }
 
-function logoEl() {
-  return h('img', { src: 'icons/icon-192.png', alt: '' });
+function authHead(title, hint) {
+  return h('div', { class: 'auth-head' },
+    h('div', { class: 'logo' }, h('img', { src: 'icons/icon-192.png', alt: '' })),
+    h('span', { class: 'brand-mark' }, 'TRADE MEMO'),
+    h('h1', { class: 'auth-title' }, title),
+    h('p', { class: 'hint' }, hint));
 }
 
 function setupMain() {
@@ -1076,19 +1175,18 @@ function setupMain() {
   };
   return h('main', { class: 'main center' },
     h('div', { class: 'auth' },
-      h('div', { class: 'logo' }, logoEl()),
-      h('h1', {}, '最初の設定'),
-      h('p', { class: 'hint' }, 'Supabase のプロジェクト画面の上にある「Connect」を押すと出てくる、Project URL と Publishable key を貼ってな。最初の1回だけでいい。'),
-      h('label', { class: 'field' }, h('span', {}, 'Project URL'), url),
-      h('label', { class: 'field' }, h('span', {}, 'Publishable key（または anon key）'), key),
-      h('button', { class: 'btn', onclick: save }, '保存して次へ')));
+      authHead('最初の設定', 'Supabase のプロジェクト画面の上にある「Connect」を押すと出てくる、Project URL と Publishable key を貼ってな。最初の1回だけでいい。'),
+      h('div', { class: 'auth-card' },
+        h('label', { class: 'field' }, h('span', {}, 'PROJECT URL'), url),
+        h('label', { class: 'field' }, h('span', {}, 'PUBLISHABLE KEY'), key),
+        h('button', { class: 'btn', onclick: save }, '保存して次へ'))));
 }
 
 function loginMain() {
   const email = h('input', { class: 'sinput', type: 'email', name: 'email', autocomplete: 'username', placeholder: 'メールアドレス', autocapitalize: 'off' });
   const pw = h('input', { class: 'sinput', type: 'password', name: 'password', autocomplete: 'current-password', placeholder: 'パスワード' });
   const btn = h('button', { class: 'btn', type: 'submit' }, 'ログイン');
-  const form = h('form', {},
+  const form = h('form', { class: 'auth-card' },
     h('label', { class: 'field' }, h('span', {}, 'メールアドレス'), email),
     h('label', { class: 'field' }, h('span', {}, 'パスワード'), pw),
     btn);
@@ -1109,11 +1207,9 @@ function loginMain() {
   });
   return h('main', { class: 'main center' },
     h('div', { class: 'auth' },
-      h('div', { class: 'logo' }, logoEl()),
-      h('h1', {}, 'ログイン'),
-      h('p', { class: 'hint' }, 'Supabase で作ったアカウントでログインしてな。'),
+      authHead('ログイン', 'Supabase で作ったアカウントでログインしてな。'),
       form,
-      h('button', { class: 'sbtn muted', style: 'margin-top:12px', onclick: resetConnection }, '接続設定をやり直す')));
+      h('button', { class: 'sbtn muted', style: 'margin-top:14px;font-size:13px', onclick: resetConnection }, '接続設定をやり直す')));
 }
 
 // ---------------------------------------------------------
@@ -1127,10 +1223,42 @@ function viewSeg() {
 
 function homeTop() {
   return h('header', { class: 'topbar' },
-    h('h1', { class: 'grow' }, 'トレードメモ'),
+    h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, 'TRADE MEMO'), h('span', { class: 'brand-title' }, 'トレードメモ')),
     viewSeg(),
     h('button', { class: 'iconbtn', 'aria-label': '更新', onclick: refreshCurrent }, icon('refresh')),
     h('button', { class: 'iconbtn', 'aria-label': '設定', onclick: () => go('settings') }, icon('gear')));
+}
+
+function dayHead(v) {
+  const d = new Date(v);
+  const wd = d.getDay();
+  const now = new Date();
+  const y = d.getFullYear() !== now.getFullYear() ? `${d.getFullYear()}年` : '';
+  const today = dayKey(v) === dayKey(now);
+  return h('div', { class: 'dayhead' },
+    h('span', { class: 'dnum' }, String(d.getDate())),
+    h('span', { class: 'dmeta' },
+      h('span', {}, `${y}${d.getMonth() + 1}月`),
+      h('span', { class: `dwd${wdClass(wd)}` }, `${WD[wd]}曜日${today ? '・今日' : ''}`)));
+}
+
+function tradeCard(t) {
+  let thumb = null;
+  if (t.cover) {
+    const img = h('img', { alt: '' });
+    img.dataset.path = t.cover;
+    thumb = h('div', { class: 'tcard-thumb' }, img);
+  }
+  const badges = tradeBadges(t);
+  return h('button', { class: 'tcard', onclick: () => go('talk', { tradeId: t.id }) },
+    h('div', { class: 'tcard-main' },
+      h('div', { class: 'tcard-head' },
+        h('span', { class: `tcard-sym${t.symbol ? '' : ' none'}` }, t.symbol || '銘柄なし'),
+        t.direction ? h('span', { class: 'tcard-dir' }, dirLabel(t.direction)) : null,
+        h('span', { class: 'tcard-time' }, fmtTime(t.last_message_at))),
+      badges.length ? h('div', { class: 'badges' }, badges) : null,
+      h('p', { class: 'tcard-preview' }, t.preview || 'まだ何も書いてない')),
+    thumb);
 }
 
 function listMain() {
@@ -1140,16 +1268,21 @@ function listMain() {
     return main;
   }
   if (!state.trades.length) {
-    main.append(h('div', { class: 'empty' }, 'まだトレードがない。', h('br'), '右下の＋で最初のトレードを作ろう。'));
+    main.append(h('div', { class: 'empty' },
+      h('span', { class: 'serif' }, 'はじめのトレード'),
+      '右下の「新しいトレード」から、', h('br'), '最初の記録を書いてみよう。'));
     return main;
   }
+  let lastDay = '';
+  let section = null;
   for (const t of state.trades) {
-    main.append(h('button', { class: 'trow', onclick: () => go('talk', { tradeId: t.id }) },
-      h('div', { class: `badge ${t.result || ''}` }, RESULT_SHORT[t.result] || '・'),
-      h('div', { class: 'tbody' },
-        h('div', { class: 'ttitle' }, tradeTitle(t), tradeBadges(t, { noResult: true })),
-        h('div', { class: 'tsub' }, t.preview || 'まだメッセージがない')),
-      h('div', { class: 'tdate' }, fmtShort(t.last_message_at))));
+    const k = dayKey(t.last_message_at);
+    if (k !== lastDay) {
+      section = h('section', { class: 'day' }, dayHead(t.last_message_at));
+      main.append(section);
+      lastDay = k;
+    }
+    section.append(tradeCard(t));
   }
   if (state.tradesHasMore) {
     main.append(h('button', {
@@ -1159,14 +1292,13 @@ function listMain() {
       },
     }, 'もっと見る'));
   }
-  main.append(h('div', { style: 'height:90px' }));
+  main.append(h('div', { style: 'height:96px' }));
   return main;
 }
 
 function listFab() {
   return h('button', {
     class: 'fab',
-    'aria-label': '新しいトレード',
     onclick: async () => {
       try {
         const t = await createTrade();
@@ -1175,7 +1307,7 @@ function listFab() {
         fail(e, '作成に失敗');
       }
     },
-  }, icon('plus'));
+  }, icon('plus'), '新しいトレード');
 }
 
 function singleMain() {
@@ -1193,17 +1325,18 @@ function singleMain() {
     }, '前のトレードを読み込む'));
   }
   if (!state.singleTrades.length) {
-    main.append(h('div', { class: 'empty' }, 'メッセージを送ると、最初のトレードが始まる。'));
+    main.append(h('div', { class: 'empty' },
+      h('span', { class: 'serif' }, 'はじめのトレード'),
+      '下の入力欄から送ると、', h('br'), '最初のトレードが始まる。'));
     return main;
   }
   for (const t of state.singleTrades) {
-    main.append(h('div', { class: 'tdiv' },
-      h('button', { class: 'tdivbtn', 'aria-label': `${tradeTitle(t)}を開く`, onclick: () => go('talk', { tradeId: t.id }) },
-        h('span', { class: 'tdivttl' }, tradeTitle(t)), tradeBadges(t))));
+    main.append(sessionHead(t, { link: true }));
     const msgs = messagesByTrade.get(t.id) || [];
-    if (!msgs.length) main.append(h('div', { class: 'tempty' }, 'まだ何もない'));
-    main.append(...renderMessages(msgs));
+    if (!msgs.length) main.append(h('p', { class: 'hint', style: 'text-align:center;margin-top:18px' }, 'まだ何もない'));
+    main.append(...renderEntries(msgs, dayKey(t.started_at || t.created_at)));
   }
+  main.append(h('div', { style: 'height:12px' }));
   return main;
 }
 
@@ -1212,20 +1345,28 @@ function singleMain() {
 // ---------------------------------------------------------
 function talkTop() {
   const t = tradesById.get(state.talkTradeId);
-  return h('header', { class: 'topbar' },
+  const d = t ? new Date(t.started_at || t.created_at) : null;
+  return h('header', { class: 'topbar center' },
     h('button', { class: 'iconbtn', 'aria-label': '戻る', onclick: back }, icon('back')),
     h('div', { class: 'ttl' },
-      h('h1', {}, t ? tradeTitle(t) : 'トレード'),
-      t && (t.result || t.rule_kept != null || t.tags?.length) ? h('div', { class: 'badges' }, tradeBadges(t)) : null),
+      h('div', { class: 'ttl-main' }, t?.symbol || 'トレード', t?.direction ? h('span', { class: 'ttl-dir' }, dirLabel(t.direction)) : null),
+      d ? h('div', { class: 'ttl-sub' }, `${d.getMonth() + 1}月${d.getDate()}日 ${WD[d.getDay()]}曜日`) : null),
     h('button', { class: 'iconbtn', 'aria-label': 'メニュー', onclick: () => openTradeMenu(t) }, icon('more')));
 }
 
 function talkMain() {
   const main = h('main', { class: 'main chat' });
+  const t = tradesById.get(state.talkTradeId);
   const msgs = messagesByTrade.get(state.talkTradeId);
+  if (t) main.append(sessionHead(t));
   if (!msgs) main.append(h('div', { class: 'empty' }, '読み込み中…'));
-  else if (!msgs.length) main.append(h('div', { class: 'empty' }, 'このトレードのことを書こう。', h('br'), '写真も何枚でも付けられる。'));
-  else main.append(...renderMessages(msgs));
+  else if (!msgs.length) {
+    main.append(h('div', { class: 'empty', style: 'padding-top:40px' },
+      'このトレードのことを書こう。', h('br'), '写真も何枚でも付けられる。'));
+  } else {
+    main.append(...renderEntries(msgs, t ? dayKey(t.started_at || t.created_at) : null));
+  }
+  main.append(h('div', { style: 'height:12px' }));
   return main;
 }
 
@@ -1233,9 +1374,10 @@ function talkMain() {
 // 画面：設定
 // ---------------------------------------------------------
 function settingsTop() {
-  return h('header', { class: 'topbar' },
+  return h('header', { class: 'topbar center' },
     h('button', { class: 'iconbtn', 'aria-label': '戻る', onclick: back }, icon('back')),
-    h('h1', {}, '設定'));
+    h('div', { class: 'ttl' }, h('div', { class: 'ttl-main' }, '設定')),
+    h('span'));
 }
 
 function listEditor(title, arr, example) {
@@ -1248,33 +1390,36 @@ function listEditor(title, arr, example) {
     refreshMain('keep');
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-  return h('section', { class: 'card' },
-    h('h2', {}, title),
-    arr.length
-      ? h('div', { class: 'tagwrap' }, arr.map((v, i) => h('span', { class: 'chip static' }, v,
-        h('button', {
-          class: 'chipx',
-          'aria-label': `${v}を削除`,
-          onclick: async () => { arr.splice(i, 1); await saveSettings(); refreshMain('keep'); },
-        }, icon('x')))))
-      : h('p', { class: 'hint' }, 'まだない'),
-    h('div', { class: 'addrow' }, input, h('button', { class: 'btn small', onclick: add }, '追加')));
+  return [
+    h('div', { class: 'group-label' }, title),
+    h('section', { class: 'card' },
+      arr.length
+        ? h('div', { class: 'tagwrap' }, arr.map((v, i) => h('span', { class: 'cpill static' }, v,
+          h('button', {
+            class: 'chipx',
+            'aria-label': `${v}を削除`,
+            onclick: async () => { arr.splice(i, 1); await saveSettings(); refreshMain('keep'); },
+          }, icon('x')))))
+        : h('p', { class: 'hint', style: 'margin-top:0' }, 'まだない'),
+      h('div', { class: 'addrow' }, input, h('button', { class: 'btn small', onclick: add }, '追加'))),
+  ];
 }
 
 function settingsMain() {
   return h('main', { class: 'main' },
     listEditor('根拠タグ', state.settings.tags, 'FVG'),
     listEditor('銘柄', state.settings.symbols, 'NQ'),
-    h('section', { class: 'card' }, h('h2', {}, '表示（開いたときは前回の表示になる）'), viewSeg()),
+    h('div', { class: 'group-label' }, '表示（開いたときは前回の表示になる）'),
+    h('section', { class: 'card' }, viewSeg()),
+    h('div', { class: 'group-label' }, 'アカウント'),
     h('section', { class: 'card' },
-      h('h2', {}, 'アカウント'),
       h('p', { class: 'kv' }, state.user?.email || ''),
       h('button', { class: 'btn ghost', onclick: logout }, 'ログアウト')),
+    h('div', { class: 'group-label' }, '接続先'),
     h('section', { class: 'card' },
-      h('h2', {}, '接続先'),
       h('p', { class: 'kv small' }, localStorage.getItem(LS.url) || ''),
       h('button', { class: 'btn danger', onclick: resetConnection }, '接続設定をやり直す')),
-    h('p', { class: 'ver' }, `トレードメモ v${APP_VERSION}`));
+    h('p', { class: 'ver' }, `Trade Memo  v${APP_VERSION}`));
 }
 
 // ---------------------------------------------------------

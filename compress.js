@@ -1,6 +1,7 @@
 // 画像を圧縮する（長辺1920px・WebP画質0.8）
 // Galaxy（Chrome）はブラウザ標準のWebP変換を使う。
 // iPad（Safari）は標準でWebPにできんから、変換ライブラリ（jSquash）を使う。
+// 戻り値：{ blob, width, height }（幅と高さはファイル名に入れて、表示前に形を決めるのに使う）
 
 const WEBP_ENCODER_URL = 'https://cdn.jsdelivr.net/npm/@jsquash/webp@1.5.0/encode.js';
 
@@ -45,12 +46,12 @@ export async function compressImage(file, maxSize = MAX_SIZE, quality = QUALITY)
   // まずブラウザ標準でWebPにする（Galaxyはこっちで終わり）
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
   if (blob && blob.type === 'image/webp') {
-    return blob;
+    return { blob, width, height };
   }
 
   // iPadのSafariは標準でWebPにできんから、変換ライブラリを使う
   const { default: encodeWebP } = await import(WEBP_ENCODER_URL);
   const imageData = ctx.getImageData(0, 0, width, height);
   const buffer = await encodeWebP(imageData, { quality: Math.round(quality * 100) });
-  return new Blob([buffer], { type: 'image/webp' });
+  return { blob: new Blob([buffer], { type: 'image/webp' }), width, height };
 }
