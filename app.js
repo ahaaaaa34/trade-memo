@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1044,8 +1044,11 @@ function renderEntry(m) {
   const el = h('article', { class: `entry${m.pending ? ' pending' : ''}`, dataset: { mid: m.id } });
   el.append(h('div', { class: 'entry-time' },
     m.pending ? (m.note || '送信中…') : `${fmtTime(m.sent_at)}${m.edited ? '  ·  編集済' : ''}`));
-  if (imgs.length) el.append(renderReel(m, imgs));
-  if (m.body) el.append(h('div', { class: 'entry-text' }, m.body));
+  // 画像と文章は1枚のカードにまとめる（どれがセットか一目で分かるように）
+  const card = h('div', { class: 'entry-card' });
+  if (imgs.length) card.append(renderReel(m, imgs));
+  if (m.body) card.append(h('div', { class: 'entry-text' }, m.body));
+  el.append(card);
   if (!m.pending) attachLongPress(el, () => openMessageMenu(m));
   return el;
 }

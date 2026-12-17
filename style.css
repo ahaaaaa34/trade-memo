@@ -457,7 +457,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .daysep .wd.sat { color: var(--sat); }
 
 .entry {
-  margin: 24px 0 0;
+  margin: 26px 0 0;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -469,36 +469,53 @@ button:disabled { opacity: 0.45; cursor: default; }
   letter-spacing: 0.16em;
   color: var(--sub);
   font-variant-numeric: tabular-nums;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
+/* 1回で送った記録 = 1枚のカード（画像と文章のセットが一目で分かるように） */
+.entry-card {
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 22px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+/* 画像の列（カードの内側）。はみ出した分は横スクロールで、1枚ずつピタッと止まる */
 .reel {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
-  scroll-padding-inline: 16px;
-  margin: 0 -16px;
-  padding: 2px 16px 12px;
+  scroll-padding-inline: 10px;
+  padding: 10px 10px 0;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
+.reel:last-child { padding-bottom: 10px; }
 .reel::-webkit-scrollbar { display: none; }
-.reel.single { justify-content: center; }
+.reel::after { content: ""; flex: 0 0 2px; }
 .shot {
   --ar: 1.3333;
   position: relative;
   flex: none;
   height: var(--reel-h);
-  width: clamp(calc(var(--reel-h) * 0.62), calc(var(--reel-h) * var(--ar)), min(calc(100vw - 48px), 640px));
-  border-radius: 18px;
+  width: clamp(calc(var(--reel-h) * 0.62), calc(var(--reel-h) * var(--ar)), min(calc(100% - 32px), 640px));
+  border-radius: 14px;
   overflow: hidden;
   scroll-snap-align: start;
   border: 1px solid var(--hair);
   padding: 0;
   background: var(--line);
-  box-shadow: var(--shadow-card);
   -webkit-touch-callout: none;
+}
+/* 1枚だけのとき：横長はカードの幅いっぱい、縦長は高さを抑えて真ん中に */
+.reel.single { justify-content: center; overflow: visible; }
+.reel.single::after { display: none; }
+.reel.single .shot {
+  height: auto;
+  width: min(100%, calc(var(--reel-h) * 1.6 * var(--ar)), 700px);
+  aspect-ratio: var(--ar);
 }
 .shot img {
   width: 100%;
@@ -511,8 +528,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 .shot .count {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 8px;
+  right: 8px;
   font-size: 10.5px;
   letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
@@ -525,18 +542,14 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 .entry-text {
-  background: var(--panel);
-  border: 1px solid var(--hair);
-  border-radius: 20px;
   padding: 15px 19px;
   font-size: 15.5px;
   line-height: 1.85;
   letter-spacing: 0.02em;
   white-space: pre-wrap;
   word-break: break-word;
-  box-shadow: var(--shadow-card);
 }
-.reel + .entry-text { margin-top: 0; }
+.reel + .entry-text { padding: 12px 18px 16px; }
 
 /* =========================================================
    入力欄（浮いたカード）
