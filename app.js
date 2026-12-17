@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.3.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -37,6 +37,7 @@ const state = {
   loaded: { list: false, single: false },
   draft: { text: '', files: [], sentAt: null },
   sending: false,
+  appendTo: null,        // 区切り型で「追記」を押したトレード（null なら最新に書く）
 };
 
 const tradesById = new Map();      // トレードID → トレード（一覧型と区切り型で同じものを使う）
@@ -76,6 +77,7 @@ const ICON = {
   refresh: '<path d="M21 4v6h-6"/><path d="M20.5 10A8.5 8.5 0 1 0 19 16.5"/>',
   left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 18l6-6-6-6"/>',
+  pen: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
 };
 
 function icon(name) {
@@ -324,6 +326,8 @@ function refreshTop() {
 function refreshChips() {
   const old = $app.querySelector('.chips');
   if (old) old.replaceWith(buildChips());
+  const note = $app.querySelector('.target-note');
+  if (note) note.replaceWith(buildTargetNote());
 }
 
 function refreshExtra() {
@@ -344,6 +348,16 @@ function applyScroll(main, mode, prev) {
     main.scrollTop = main.scrollHeight;
   } else if (mode === 'prepend' && prev) {
     main.scrollTop = main.scrollHeight - prev.h + prev.top;
+  } else if (mode === 'anchor') {
+    // 追記中のマークが画面の外なら、入力欄のすぐ上に見えるところまで動かす
+    if (prev) main.scrollTop = prev.top;
+    const el = main.querySelector('.append.on');
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const m = main.getBoundingClientRect();
+      if (r.bottom > m.bottom - 8) main.scrollTop += r.bottom - m.bottom + 16;
+      else if (r.top < m.top + 8) main.scrollTop -= m.top - r.top + 16;
+    }
   } else if (mode === 'keep' && prev) {
     main.scrollTop = prev.top;
   } else {
@@ -410,6 +424,7 @@ window.addEventListener('popstate', () => {
 
 function setView(v) {
   state.view = v;
+  state.appendTo = null;
   localStorage.setItem(LS.view, v);
   if (state.screen === 'settings') { refreshMain('keep'); return; }
   go(v === 'single' ? 'single' : 'list');
@@ -540,10 +555,31 @@ async function refreshCurrent() {
 // ---------------------------------------------------------
 // トレードを作る・変える・消す
 // ---------------------------------------------------------
+function latestSingle() {
+  return state.singleTrades[state.singleTrades.length - 1] || null;
+}
+
+/** 区切り型で「追記」を押した、最新じゃないトレード（なければ null） */
+function appendTarget() {
+  if (state.screen !== 'single' || !state.appendTo) return null;
+  const t = tradesById.get(state.appendTo);
+  if (!t || !state.singleTrades.includes(t) || t === latestSingle()) return null;
+  return t;
+}
+
 function targetTrade() {
   if (state.screen === 'talk') return tradesById.get(state.talkTradeId) || null;
-  if (state.screen === 'single') return state.singleTrades[state.singleTrades.length - 1] || null;
+  if (state.screen === 'single') return appendTarget() || latestSingle();
   return null;
+}
+
+/** 追記先を切り替える（null か最新のトレードなら、ふだんどおり最新に書く） */
+function setAppendTo(id) {
+  const last = latestSingle();
+  state.appendTo = id && (!last || id !== last.id) ? id : null;
+  refreshChips();
+  refreshMain(state.appendTo ? 'anchor' : 'keep');
+  if (state.appendTo) $app.querySelector('.composer textarea')?.focus();
 }
 
 async function createTrade() {
@@ -597,13 +633,19 @@ async function toggleTag(tag) {
 }
 
 async function newTradeInSingle() {
-  const last = targetTrade();
+  const last = latestSingle();
   if (last && isEmptyTrade(last)) {
-    toast('もう新しいトレードになってるで');
+    if (state.appendTo) {
+      setAppendTo(null);
+      toast('いちばん下の新しいトレードに戻した');
+    } else {
+      toast('もう新しいトレードになってるで');
+    }
     return;
   }
   try {
     await createTrade();
+    state.appendTo = null;
     refreshMain('bottom');
     refreshChips();
     toast('新しいトレードを始めた');
@@ -676,6 +718,7 @@ async function send() {
   const id = crypto.randomUUID();
   const uploaded = [];
   let pending = null;
+  const scrollMode = appendTarget() ? 'anchor' : 'bottom';
   try {
     let trade = targetTrade();
     if (!trade) trade = await createTrade();
@@ -684,7 +727,7 @@ async function send() {
       sent_at: sentAt, pending: true, note: files.length ? '画像を準備中…' : '送信中…',
     };
     pushMessage(pending);
-    refreshMain('bottom');
+    refreshMain(scrollMode);
     for (let i = 0; i < files.length; i++) {
       setPendingNote(pending, `画像 ${i + 1}/${files.length} を送信中…`);
       uploaded.push(await uploadImage(files[i], trade.id));
@@ -706,7 +749,7 @@ async function send() {
   } finally {
     state.sending = false;
     setSendBusy(false);
-    refreshMain('bottom');
+    refreshMain(scrollMode);
     refreshChips();
     refreshTop();
   }
@@ -1089,6 +1132,15 @@ function renderReel(m, imgs) {
 // ---------------------------------------------------------
 // 部品：入力欄
 // ---------------------------------------------------------
+function buildTargetNote() {
+  const t = appendTarget();
+  if (!t) return h('div', { class: 'target-note', hidden: true });
+  return h('div', { class: 'target-note' },
+    icon('pen'),
+    h('span', { class: 't' }, `${tradeTitle(t)} に追記中`),
+    h('button', { 'aria-label': '追記をやめて、いちばん下のトレードに書く', onclick: () => setAppendTo(null) }, icon('x')));
+}
+
 function buildChips() {
   const t = targetTrade();
   const items = [];
@@ -1144,6 +1196,7 @@ function composer() {
   file.addEventListener('change', () => { addFiles(file.files); file.value = ''; });
   const idle = !state.draft.text.trim() && !state.draft.files.length;
   const el = h('div', { class: 'composer' },
+    buildTargetNote(),
     buildChips(),
     buildComposerExtra(),
     h('div', { class: 'crow' },
@@ -1342,11 +1395,26 @@ function singleMain() {
       '下の入力欄から送ると、', h('br'), '最初のトレードが始まる。'));
     return main;
   }
+  const at = appendTarget();
+  const last = latestSingle();
   for (const t of state.singleTrades) {
     main.append(sessionHead(t, { link: true }));
     const msgs = messagesByTrade.get(t.id) || [];
     if (!msgs.length) main.append(h('p', { class: 'hint', style: 'text-align:center;margin-top:18px' }, 'まだ何もない'));
     main.append(...renderEntries(msgs, dayKey(t.started_at || t.created_at)));
+    // 開かんでも、ここから追記できるように（いちばん下のトレードは、ふだんから入力欄がそこに書く）
+    if (at === t) {
+      main.append(h('div', { class: 'append-row' },
+        h('span', { class: 'append on', dataset: { append: t.id } }, icon('pen'), 'ここに追記中')));
+    } else if (t !== last || at) {
+      main.append(h('div', { class: 'append-row' },
+        h('button', {
+          class: 'append',
+          dataset: { append: t.id },
+          'aria-label': `${tradeTitle(t)}に追記する`,
+          onclick: () => setAppendTo(t.id),
+        }, icon('plus'), '追記')));
+    }
   }
   main.append(h('div', { style: 'height:12px' }));
   return main;
