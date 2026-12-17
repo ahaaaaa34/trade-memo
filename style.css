@@ -1,45 +1,54 @@
 /* トレードメモ PWA の見た目 */
 
+/* 色（ライト） */
 :root {
-  --bg: #f2f3f5;
-  --panel: #ffffff;
-  --field: #f2f3f5;
-  --text: #16181d;
-  --sub: #6b7280;
-  --line: rgba(0, 0, 0, 0.09);
-  --accent: #2f6fed;
-  --accent-weak: rgba(47, 111, 237, 0.12);
-  --bubble: #2f6fed;
-  --bubble-text: #ffffff;
-  --win: #16a34a;
-  --win-bg: rgba(22, 163, 74, 0.14);
-  --loss: #dc2626;
-  --loss-bg: rgba(220, 38, 38, 0.13);
-  --be: #6b7280;
-  --be-bg: rgba(107, 114, 128, 0.16);
-  --danger: #dc2626;
-  --shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  --bg: #FAF7F2;           /* paper：画面の背景 */
+  --panel: #FFFFFF;        /* card：上のバー・入力欄・カード */
+  --field: #FAF7F2;        /* カードの上の入力ボックス */
+  --text: #2A2A2A;         /* ink */
+  --sub: #8C8780;          /* 薄い文字 */
+  --line: #E9E3DA;         /* 区切り線 */
+  --accent: #3E6A8A;       /* 見出し・ボタン・自分の吹き出し */
+  --accent-weak: #E3ECF3;  /* accentSoft：タグの札・やわらかい背景 */
+  --on-accent: #FFFFFF;    /* アクセントの上の文字 */
+  --bubble: var(--accent);
+  --bubble-text: var(--on-accent);
+  --win: #4F8A62;
+  --win-bg: rgba(79, 138, 98, 0.14);
+  --loss: #C8554B;         /* sun と同じ赤 */
+  --loss-bg: rgba(200, 85, 75, 0.13);
+  --be: #8C8780;
+  --be-bg: rgba(140, 135, 128, 0.16);
+  --on-color: #FFFFFF;     /* 勝ち・負けの色の上の文字 */
+  --sun: #C8554B;
+  --sat: #4A78B0;
+  --danger: #C8554B;
+  --shadow: 0 6px 18px rgba(42, 42, 42, 0.16);
   color-scheme: light dark;
 }
 
+/* 色（ダーク） */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f1115;
-    --panel: #181b21;
-    --field: #22262e;
-    --text: #e8eaed;
-    --sub: #9aa0a6;
-    --line: rgba(255, 255, 255, 0.09);
-    --accent: #4c8dff;
-    --accent-weak: rgba(76, 141, 255, 0.18);
-    --bubble: #2f6fed;
-    --win: #34c46a;
-    --win-bg: rgba(52, 196, 106, 0.16);
-    --loss: #f05252;
-    --loss-bg: rgba(240, 82, 82, 0.16);
-    --be: #9aa0a6;
-    --be-bg: rgba(154, 160, 166, 0.18);
-    --danger: #f05252;
+    --bg: #161719;
+    --panel: #222326;
+    --field: #161719;
+    --text: #E9E5DF;
+    --sub: #8E8A84;
+    --line: #2D2E31;
+    --accent: #8FB9D8;
+    --accent-weak: #253441;
+    --on-accent: #10202C;
+    --win: #8CC7A0;
+    --win-bg: rgba(140, 199, 160, 0.16);
+    --loss: #E0857C;
+    --loss-bg: rgba(224, 133, 124, 0.16);
+    --be: #8E8A84;
+    --be-bg: rgba(142, 138, 132, 0.18);
+    --on-color: #161719;
+    --sun: #E0857C;
+    --sat: #8FB0E0;
+    --danger: #E0857C;
     --shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
   }
 }
@@ -155,7 +164,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   font-weight: 800;
   font-size: 16px;
   flex: none;
-  background: var(--field);
+  background: var(--line);
   color: var(--sub);
 }
 .badge.win { background: var(--win-bg); color: var(--win); }
@@ -192,7 +201,7 @@ button:disabled { opacity: 0.5; cursor: default; }
   border-radius: 50%;
   border: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: var(--shadow);
   display: grid;
   place-items: center;
@@ -202,6 +211,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 /* ---------- トーク ---------- */
 .daysep { text-align: center; margin: 14px 0 6px; }
 .daysep span { font-size: 12px; color: var(--sub); background: var(--line); padding: 3px 10px; border-radius: 99px; }
+.daysep .wd { padding: 0; background: none; }
+.daysep .wd.sun { color: var(--sun); }
+.daysep .wd.sat { color: var(--sat); }
 
 .tdiv { display: flex; align-items: center; gap: 8px; margin: 22px 0 6px; }
 .tdiv::before, .tdiv::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -291,10 +303,10 @@ button:disabled { opacity: 0.5; cursor: default; }
   gap: 4px;
 }
 .chip .ic { width: 15px; height: 15px; }
-.chip.on { background: var(--accent); color: #fff; border-color: transparent; font-weight: 700; }
-.chip.on.win { background: var(--win); }
-.chip.on.loss { background: var(--loss); }
-.chip.on.be { background: var(--be); }
+.chip.on { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 700; }
+.chip.on.win { background: var(--win); color: var(--on-color); }
+.chip.on.loss { background: var(--loss); color: var(--on-color); }
+.chip.on.be { background: var(--be); color: var(--on-color); }
 .chip.new { color: var(--accent); border-color: var(--accent); }
 .chip.static { padding-right: 4px; }
 .chipx { border: 0; background: transparent; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; padding: 0; }
@@ -359,7 +371,7 @@ textarea.input {
   max-height: 140px;
   outline: none;
 }
-.sendbtn { background: var(--accent); color: #fff; border-radius: 50%; margin-left: 4px; }
+.sendbtn { background: var(--accent); color: var(--on-accent); border-radius: 50%; margin-left: 4px; }
 .sendbtn:active { background: var(--accent); opacity: 0.8; }
 .sendbtn.busy { opacity: 0.5; pointer-events: none; }
 .sendbtn .ic { width: 20px; height: 20px; }
@@ -423,7 +435,7 @@ textarea.sinput { resize: vertical; line-height: 1.5; }
   border-radius: 12px;
   border: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 700;
   margin-top: 8px;
 }
@@ -483,8 +495,8 @@ textarea.sinput { resize: vertical; line-height: 1.5; }
   left: 50%;
   bottom: calc(env(safe-area-inset-bottom) + 96px);
   transform: translateX(-50%) translateY(16px);
-  background: rgba(30, 30, 30, 0.94);
-  color: #fff;
+  background: rgba(42, 42, 42, 0.94);
+  color: #FAF7F2;
   padding: 10px 16px;
   border-radius: 12px;
   font-size: 14px;
@@ -497,5 +509,8 @@ textarea.sinput { resize: vertical; line-height: 1.5; }
   text-align: center;
 }
 #toast.show { opacity: 1; transform: translateX(-50%); }
+@media (prefers-color-scheme: dark) {
+  #toast { background: rgba(233, 229, 223, 0.95); color: #161719; }
+}
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

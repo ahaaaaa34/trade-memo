@@ -108,10 +108,14 @@ function fail(e, label) {
 
 const pad = (n) => String(n).padStart(2, '0');
 function dayKey(v) { const d = new Date(v); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; }
-function fmtDay(v) {
+// 日付の区切り（日曜は赤、土曜は青）
+function daySepEl(v) {
   const d = new Date(v);
   const y = d.getFullYear() !== new Date().getFullYear() ? `${d.getFullYear()}年` : '';
-  return `${y}${d.getMonth() + 1}月${d.getDate()}日(${WD[d.getDay()]})`;
+  const wd = d.getDay();
+  const cls = wd === 0 ? 'wd sun' : wd === 6 ? 'wd sat' : 'wd';
+  return h('div', { class: 'daysep' },
+    h('span', {}, `${y}${d.getMonth() + 1}月${d.getDate()}日`, h('span', { class: cls }, `(${WD[wd]})`)));
 }
 function fmtTime(v) { const d = new Date(v); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 function fmtDateTime(v) { const d = new Date(v); return `${d.getMonth() + 1}/${d.getDate()} ${fmtTime(v)}`; }
@@ -944,7 +948,7 @@ function renderMessages(msgs) {
   for (const m of msgs) {
     const day = dayKey(m.sent_at);
     if (day !== lastDay) {
-      out.push(h('div', { class: 'daysep' }, h('span', {}, fmtDay(m.sent_at))));
+      out.push(daySepEl(m.sent_at));
       lastDay = day;
     }
     out.push(renderMessage(m));
