@@ -1074,7 +1074,7 @@ function setupMain() {
     h('div', { class: 'auth' },
       h('div', { class: 'logo' }, logoEl()),
       h('h1', {}, '最初の設定'),
-      h('p', { class: 'hint' }, 'Supabase の Project Settings → API Keys にある2つを貼ってな。最初の1回だけでいい。'),
+      h('p', { class: 'hint' }, 'Supabase のプロジェクト画面の上にある「Connect」を押すと出てくる、Project URL と Publishable key を貼ってな。最初の1回だけでいい。'),
       h('label', { class: 'field' }, h('span', {}, 'Project URL'), url),
       h('label', { class: 'field' }, h('span', {}, 'Publishable key（または anon key）'), key),
       h('button', { class: 'btn', onclick: save }, '保存して次へ')));
