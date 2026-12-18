@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -37,7 +37,9 @@ const state = {
   loaded: { list: false, single: false },
   draft: { text: '', files: [], sentAt: null },
   sending: false,
-  appendTo: null,        // 区切り型で「追記」を押したトレード（null なら最新に書く）
+  appendTo: null,        // 区切り型で「追記」を押したトレード（null なら、送ると新しいトレードになる）
+  // 区切り型で、まだ送ってない新しいトレードの銘柄・方向など（送ったときに、これでトレードを作る）
+  newTrade: { symbol: null, direction: null, result: null, rule_kept: null, tags: [] },
 };
 
 const tradesById = new Map();      // トレードID → トレード（一覧型と区切り型で同じものを使う）
@@ -323,9 +325,16 @@ function refreshTop() {
   if (old && s.top) old.replaceWith(s.top());
 }
 
+function composerPlaceholder() {
+  if (state.screen !== 'single') return 'メモを書く';
+  return appendTarget() ? '追記を書く' : '新しいトレードを書く';
+}
+
 function refreshChips() {
   const old = $app.querySelector('.chips');
   if (old) old.replaceWith(buildChips());
+  const ta = $app.querySelector('.composer textarea');
+  if (ta) ta.placeholder = composerPlaceholder();
   const note = $app.querySelector('.target-note');
   if (note) note.replaceWith(buildTargetNote());
 }
@@ -555,35 +564,39 @@ async function refreshCurrent() {
 // ---------------------------------------------------------
 // トレードを作る・変える・消す
 // ---------------------------------------------------------
-function latestSingle() {
-  return state.singleTrades[state.singleTrades.length - 1] || null;
-}
-
-/** 区切り型で「追記」を押した、最新じゃないトレード（なければ null） */
+/** 区切り型で「追記」を押したトレード（なければ null） */
 function appendTarget() {
   if (state.screen !== 'single' || !state.appendTo) return null;
   const t = tradesById.get(state.appendTo);
-  if (!t || !state.singleTrades.includes(t) || t === latestSingle()) return null;
-  return t;
+  return t && state.singleTrades.includes(t) ? t : null;
 }
 
+/** 書く先のトレード。区切り型で追記中でなければ null（送ると新しいトレードになる） */
 function targetTrade() {
   if (state.screen === 'talk') return tradesById.get(state.talkTradeId) || null;
-  if (state.screen === 'single') return appendTarget() || latestSingle();
+  if (state.screen === 'single') return appendTarget();
   return null;
 }
 
-/** 追記先を切り替える（null か最新のトレードなら、ふだんどおり最新に書く） */
+/** ボタンが表しているもの（区切り型で追記中でなければ、これから作る新しいトレード） */
+function chipTarget() {
+  return targetTrade() || (state.screen === 'single' ? state.newTrade : null);
+}
+
+function clearNewTrade() {
+  state.newTrade = { symbol: null, direction: null, result: null, rule_kept: null, tags: [] };
+}
+
+/** 追記先を切り替える（null なら、次に送ったものは新しいトレードになる） */
 function setAppendTo(id) {
-  const last = latestSingle();
-  state.appendTo = id && (!last || id !== last.id) ? id : null;
+  state.appendTo = id || null;
   refreshChips();
   refreshMain(state.appendTo ? 'anchor' : 'keep');
   if (state.appendTo) $app.querySelector('.composer textarea')?.focus();
 }
 
-async function createTrade() {
-  const { data, error } = await sb.from('trades').insert({ id: crypto.randomUUID() }).select().single();
+async function createTrade(fields = {}) {
+  const { data, error } = await sb.from('trades').insert({ ...fields, id: crypto.randomUUID() }).select().single();
   if (error) throw error;
   const t = canon(data);
   messagesByTrade.set(t.id, []);
@@ -594,6 +607,12 @@ async function createTrade() {
 
 async function setTradeField(key, value) {
   let t = targetTrade();
+  if (!t && state.screen === 'single') {
+    // まだ送ってない新しいトレード：送るときにまとめて保存する
+    state.newTrade[key] = value;
+    refreshChips();
+    return;
+  }
   try {
     if (!t) t = await createTrade();
     const before = t[key];
@@ -614,6 +633,12 @@ async function setTradeField(key, value) {
 
 async function toggleTag(tag) {
   let t = targetTrade();
+  if (!t && state.screen === 'single') {
+    const nt = state.newTrade;
+    nt.tags = nt.tags.includes(tag) ? nt.tags.filter((x) => x !== tag) : [...nt.tags, tag];
+    refreshChips();
+    return;
+  }
   try {
     if (!t) t = await createTrade();
     const before = [...(t.tags || [])];
@@ -629,28 +654,6 @@ async function toggleTag(tag) {
     }
   } catch (e) {
     fail(e, '保存に失敗');
-  }
-}
-
-async function newTradeInSingle() {
-  const last = latestSingle();
-  if (last && isEmptyTrade(last)) {
-    if (state.appendTo) {
-      setAppendTo(null);
-      toast('いちばん下の新しいトレードに戻した');
-    } else {
-      toast('もう新しいトレードになってるで');
-    }
-    return;
-  }
-  try {
-    await createTrade();
-    state.appendTo = null;
-    refreshMain('bottom');
-    refreshChips();
-    toast('新しいトレードを始めた');
-  } catch (e) {
-    fail(e, '作成に失敗');
   }
 }
 
@@ -719,9 +722,17 @@ async function send() {
   const uploaded = [];
   let pending = null;
   const scrollMode = appendTarget() ? 'anchor' : 'bottom';
+  let createdNew = null;
   try {
     let trade = targetTrade();
-    if (!trade) trade = await createTrade();
+    if (!trade) {
+      // 追記中じゃないときは、送るたびに新しいトレードになる（銘柄などは押しておいたボタンのとおり）
+      const nt = state.newTrade;
+      trade = await createTrade(state.screen === 'single'
+        ? { symbol: nt.symbol, direction: nt.direction, result: nt.result, rule_kept: nt.rule_kept, tags: nt.tags }
+        : {});
+      createdNew = trade;
+    }
     pending = {
       id, trade_id: trade.id, body: text, images: [], localImages: files.map((f) => f.url),
       sent_at: sentAt, pending: true, note: files.length ? '画像を準備中…' : '送信中…',
@@ -738,9 +749,15 @@ async function send() {
       .select().single();
     if (error) throw error;
     replaceMessage(id, data);
+    if (createdNew && state.screen === 'single') clearNewTrade();
   } catch (e) {
     if (uploaded.length) removeImages(uploaded).catch(() => {});
     if (pending) removeMessage(id);
+    // この送信で作ったトレードは、中身が入らんかったので消しておく（ボタンの選択は残す）
+    if (createdNew) {
+      dropTrade(createdNew.id);
+      sb.from('trades').delete().eq('id', createdNew.id).then(() => {}, () => {});
+    }
     state.draft = backup;
     const ta2 = $app.querySelector('.composer textarea');
     if (ta2) { ta2.value = backup.text; autoGrow(ta2); }
@@ -921,7 +938,7 @@ function openWhenSheet() {
 
 function openTagSheet() {
   const draw = () => {
-    const t = targetTrade();
+    const t = chipTarget();
     const tags = state.settings.tags;
     const input = h('input', { class: 'sinput', placeholder: '新しいタグ（例：FVG）', enterkeyhint: 'done' });
     const add = async () => {
@@ -1142,11 +1159,8 @@ function buildTargetNote() {
 }
 
 function buildChips() {
-  const t = targetTrade();
+  const t = chipTarget();
   const items = [];
-  if (state.screen === 'single') {
-    items.push(h('button', { class: 'cpill accent', onclick: newTradeInSingle }, icon('plus'), '新しいトレード'));
-  }
   const group = (label, options, key, colorOf, showLabel = false) => h('div', { class: 'cgroup', role: 'group', 'aria-label': label },
     showLabel ? h('span', { class: 'clabel' }, label) : null,
     options.map(([value, text]) => {
@@ -1186,7 +1200,7 @@ function buildComposerExtra() {
 }
 
 function composer() {
-  const ta = h('textarea', { class: 'input', rows: '1', placeholder: 'メモを書く', 'aria-label': 'メッセージ' });
+  const ta = h('textarea', { class: 'input', rows: '1', placeholder: composerPlaceholder(), 'aria-label': 'メッセージ' });
   ta.value = state.draft.text;
   ta.addEventListener('input', () => { state.draft.text = ta.value; autoGrow(ta); updateSendState(); });
   ta.addEventListener('keydown', (e) => {
@@ -1392,21 +1406,20 @@ function singleMain() {
   if (!state.singleTrades.length) {
     main.append(h('div', { class: 'empty' },
       h('span', { class: 'serif' }, 'はじめのトレード'),
-      '下の入力欄から送ると、', h('br'), '最初のトレードが始まる。'));
+      '下の入力欄から送ると、', h('br'), 'それが1つのトレードになる。'));
     return main;
   }
   const at = appendTarget();
-  const last = latestSingle();
   for (const t of state.singleTrades) {
     main.append(sessionHead(t, { link: true }));
     const msgs = messagesByTrade.get(t.id) || [];
     if (!msgs.length) main.append(h('p', { class: 'hint', style: 'text-align:center;margin-top:18px' }, 'まだ何もない'));
     main.append(...renderEntries(msgs, dayKey(t.started_at || t.created_at)));
-    // 開かんでも、ここから追記できるように（いちばん下のトレードは、ふだんから入力欄がそこに書く）
+    // 開かんでも、ここから追記できるように（追記中でなければ、送ると新しいトレードになる）
     if (at === t) {
       main.append(h('div', { class: 'append-row' },
         h('span', { class: 'append on', dataset: { append: t.id } }, icon('pen'), 'ここに追記中')));
-    } else if (t !== last || at) {
+    } else {
       main.append(h('div', { class: 'append-row' },
         h('button', {
           class: 'append',
