@@ -1,5 +1,5 @@
 /**
- * トレードメモ：受け取り＆バックアップ（Google Apps Script）
+ * Tradememo：受け取り＆バックアップ（Google Apps Script）
  *
  * ① 受け取り（ウェブアプリ）
  *    iPad の「ショートカット」から届いた画像と文字を、Supabase に「新しいトレード」として保存する。
@@ -137,7 +137,7 @@ function doPost(e) {
       cleanup();
       return reply(false, '記録の保存に失敗：' + r.getContentText());
     }
-    return reply(true, 'トレードメモに送った（画像 ' + uploaded.length + '枚）');
+    return reply(true, 'Tradememoに送った（画像 ' + uploaded.length + '枚）');
   } catch (err) {
     cleanup();
     return reply(false, '失敗：' + err);

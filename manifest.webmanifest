@@ -1,6 +1,6 @@
 {
-  "name": "トレードメモ",
-  "short_name": "トレードメモ",
+  "name": "Tradememo",
+  "short_name": "Tradememo",
   "description": "写真と文字でトレードを記録するメモ",
   "lang": "ja",
   "start_url": "./",

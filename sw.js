@@ -1,7 +1,7 @@
 // トレードメモ：オフラインでも画面だけは開けるようにする
 // アプリを更新したら CACHE の数字を上げる
 
-const CACHE = 'trade-memo-v10';
+const CACHE = 'trade-memo-v11';
 const SHELL = [
   './',
   './index.html',

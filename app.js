@@ -1,5 +1,5 @@
 // =========================================================
-// トレードメモ PWA
+// Tradememo PWA
 // 写真＋文字を送って、トレードごとにまとめて残す。
 // データは Supabase（トレード記録・画像）に保存する。
 // =========================================================
@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1372,7 +1372,7 @@ function bootMain() {
 function authHead(title, hint) {
   return h('div', { class: 'auth-head' },
     h('div', { class: 'logo' }, h('img', { src: 'icons/icon-192.png', alt: '' })),
-    h('span', { class: 'brand-mark' }, 'TRADE MEMO'),
+    h('span', { class: 'auth-brand' }, 'Tradememo'),
     h('h1', { class: 'auth-title' }, title),
     h('p', { class: 'hint' }, hint));
 }
@@ -1441,7 +1441,7 @@ function viewSeg() {
 
 function homeTop() {
   return h('header', { class: 'topbar' },
-    h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, 'TRADE MEMO'), h('span', { class: 'brand-title' }, 'トレードメモ')));
+    h('div', { class: 'brand' }, h('span', { class: 'brand-title' }, 'Tradememo')));
 }
 
 // ---------------------------------------------------------
@@ -1687,7 +1687,7 @@ function settingsMain() {
     h('section', { class: 'card' },
       h('p', { class: 'kv small' }, localStorage.getItem(LS.url) || ''),
       h('button', { class: 'btn danger', onclick: resetConnection }, '接続設定をやり直す')),
-    h('p', { class: 'ver' }, `Trade Memo  v${APP_VERSION}`));
+    h('p', { class: 'ver' }, `Tradememo  v${APP_VERSION}`));
 }
 
 // ---------------------------------------------------------

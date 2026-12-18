@@ -1,5 +1,5 @@
 /* =========================================================
-   トレードメモ PWA の見た目
+   Tradememo PWA の見た目
    紙っぽい背景・明朝の見出し・細い線・やわらかい影
    ========================================================= */
 
@@ -144,11 +144,9 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 .brand-title {
   font-family: var(--serif);
-  font-feature-settings: "palt";
-  font-size: 21px;
+  font-size: 26px;
   font-weight: 600;
-  letter-spacing: 0.01em;
-  margin-top: 3px;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
@@ -892,7 +890,7 @@ textarea.sinput { resize: vertical; line-height: 1.6; }
    ========================================================= */
 .auth { width: 100%; max-width: 420px; padding: 24px 6px; }
 .auth-head { text-align: center; margin-bottom: 22px; }
-.auth-head .brand-mark { display: block; margin-top: 18px; }
+.auth-brand { display: block; margin-top: 16px; font-family: var(--serif); font-size: 20px; font-weight: 600; letter-spacing: 0.04em; color: var(--sub); }
 .auth-title {
   font-family: var(--serif);
   font-feature-settings: "palt";
