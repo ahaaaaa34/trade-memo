@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -39,7 +39,8 @@ const state = {
   sending: false,
   appendTo: null,        // 区切り型で「追記」を押したトレード（null なら、送ると新しいトレードになる）
   // 区切り型で、まだ送ってない新しいトレードの銘柄・方向など（送ったときに、これでトレードを作る）
-  newTrade: { symbol: null, direction: null, result: null, rule_kept: null, tags: [] },
+  newTrade: { symbol: null, direction: null, result: null, rule_kept: null, rr: null, tags: [] },
+  slideTo: null,         // ボタンを選んだあと、ここまで横にスライドする（次の選択肢）
 };
 
 const tradesById = new Map();      // トレードID → トレード（一覧型と区切り型で同じものを使う）
@@ -102,7 +103,9 @@ function toast(msg) {
 function fail(e, label) {
   console.error(e);
   const msg = e?.message || String(e);
-  if (/relation .* does not exist|Could not find the table/i.test(msg)) {
+  if (/column .*rr|'rr' column|rr.* does not exist/i.test(msg)) {
+    toast('SupabaseにRRの列がまだないみたい。RR用のSQLを実行してな');
+  } else if (/relation .* does not exist|Could not find the table/i.test(msg)) {
     toast('Supabaseにテーブルがまだないみたい。schema.sql を実行してな');
   } else {
     toast(`${label}：${msg}`);
@@ -145,9 +148,34 @@ function tradeTitle(t) {
   return parts.join(' ');
 }
 
+/** RR の数字（2.40 → 2.4） */
+function fmtNum(v) {
+  return String(Math.round(Number(v) * 100) / 100);
+}
+
+/** 「+2.4R」「-1R」 */
+function fmtRR(v) {
+  const n = Number(v);
+  return `${n > 0 ? '+' : ''}${fmtNum(n)}R`;
+}
+
+function rrClass(v) {
+  const n = Number(v);
+  return n > 0 ? 'win' : n < 0 ? 'loss' : 'be';
+}
+
+/** 入力された RR を数字にする（「+2.4」「-1」「2,4」「2.4R」などを受け付ける。空なら null、読めなければ NaN） */
+function parseRR(text) {
+  const v = String(text).trim().replace(/[rR]$/, '').replace(/[−ー－]/g, '-').replace(/[＋]/g, '+').replace(',', '.').trim();
+  if (!v) return null;
+  if (!/^[+-]?\d*\.?\d+$/.test(v)) return NaN;
+  return Number(v);
+}
+
 function tradeBadges(t) {
   const b = [];
   if (t.result) b.push(h('span', { class: `mini dot ${t.result}` }, RESULTS.find((r) => r[0] === t.result)[1]));
+  if (t.rr != null) b.push(h('span', { class: `mini ${rrClass(t.rr)}` }, fmtRR(t.rr)));
   if (t.rule_kept === true) b.push(h('span', { class: 'mini win' }, 'ルール○'));
   if (t.rule_kept === false) b.push(h('span', { class: 'mini loss' }, 'ルール×'));
   for (const tag of t.tags || []) b.push(h('span', { class: 'mini tag' }, `#${tag}`));
@@ -287,10 +315,10 @@ const SCREENS = {
   boot: { main: bootMain },
   setup: { main: setupMain },
   login: { main: loginMain },
-  list: { top: homeTop, main: listMain, extra: listFab },
-  single: { top: homeTop, main: singleMain, bottom: composer },
-  talk: { top: talkTop, main: talkMain, bottom: composer },
-  settings: { top: settingsTop, main: settingsMain },
+  list: { top: homeTop, main: listMain, dock: homeDock, extra: listFab },
+  single: { top: homeTop, main: singleMain, bottom: composer, dock: homeDock },
+  talk: { top: talkTop, main: talkMain, bottom: composer, dock: talkDock },
+  settings: { top: settingsTop, main: settingsMain, dock: settingsDock },
 };
 
 function render(scroll = 'top') {
@@ -300,6 +328,7 @@ function render(scroll = 'top') {
   const main = s.main();
   nodes.push(main);
   if (s.bottom) nodes.push(s.bottom());
+  if (s.dock) nodes.push(s.dock());
   if (s.extra) nodes.push(s.extra());
   $app.replaceChildren(...nodes);
   applyScroll(main, scroll, null);
@@ -332,7 +361,21 @@ function composerPlaceholder() {
 
 function refreshChips() {
   const old = $app.querySelector('.chips');
-  if (old) old.replaceWith(buildChips());
+  if (old) {
+    const left = old.scrollLeft;
+    const row = buildChips();
+    old.replaceWith(row);
+    row.scrollLeft = left;
+    // 選んだら、次の選択肢をスライドして見せる
+    const next = state.slideTo && row.querySelector(`[data-key="${state.slideTo}"]`);
+    state.slideTo = null;
+    if (next) {
+      requestAnimationFrame(() => {
+        const x = next.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft - 12;
+        row.scrollTo({ left: Math.max(0, x), behavior: 'smooth' });
+      });
+    }
+  }
   const ta = $app.querySelector('.composer textarea');
   if (ta) ta.placeholder = composerPlaceholder();
   const note = $app.querySelector('.target-note');
@@ -584,7 +627,7 @@ function chipTarget() {
 }
 
 function clearNewTrade() {
-  state.newTrade = { symbol: null, direction: null, result: null, rule_kept: null, tags: [] };
+  state.newTrade = { symbol: null, direction: null, result: null, rule_kept: null, rr: null, tags: [] };
 }
 
 /** 追記先を切り替える（null なら、次に送ったものは新しいトレードになる） */
@@ -727,10 +770,15 @@ async function send() {
     let trade = targetTrade();
     if (!trade) {
       // 追記中じゃないときは、送るたびに新しいトレードになる（銘柄などは押しておいたボタンのとおり）
-      const nt = state.newTrade;
-      trade = await createTrade(state.screen === 'single'
-        ? { symbol: nt.symbol, direction: nt.direction, result: nt.result, rule_kept: nt.rule_kept, tags: nt.tags }
-        : {});
+      // 選んだ項目だけ送る（RR の列がまだないときでも、RR を入れてなければ送れるように）
+      const fields = {};
+      if (state.screen === 'single') {
+        for (const k of ['symbol', 'direction', 'result', 'rule_kept', 'rr']) {
+          if (state.newTrade[k] != null) fields[k] = state.newTrade[k];
+        }
+        if (state.newTrade.tags.length) fields.tags = state.newTrade.tags;
+      }
+      trade = await createTrade(fields);
       createdNew = trade;
     }
     pending = {
@@ -1008,13 +1056,12 @@ function openViewer(paths, index) {
   });
   viewer.append(
     h('div', { class: 'vbar' },
-      h('span'),
       count,
-      h('button', { class: 'iconbtn', 'aria-label': '閉じる', onclick: () => $layer.replaceChildren() }, icon('x'))),
+      h('span', { class: 'vhint' }, paths.length > 1 ? 'タップで拡大 ・ 左右にスワイプ' : 'タップで拡大')),
     body,
     h('div', { class: 'vnav' },
       h('button', { class: 'iconbtn', 'aria-label': '前の画像', disabled: paths.length < 2, onclick: () => move(-1) }, icon('left')),
-      h('span', { class: 'vhint' }, 'タップで拡大 ・ 左右にスワイプ'),
+      h('button', { class: 'vclose', onclick: () => $layer.replaceChildren() }, icon('x'), '閉じる'),
       h('button', { class: 'iconbtn', 'aria-label': '次の画像', disabled: paths.length < 2, onclick: () => move(1) }, icon('right'))),
   );
   $layer.replaceChildren(viewer);
@@ -1158,25 +1205,65 @@ function buildTargetNote() {
     h('button', { 'aria-label': '追記をやめて、いちばん下のトレードに書く', onclick: () => setAppendTo(null) }, icon('x')));
 }
 
+// ボタンの並び（選んだら、次のまとまりが自動で横にスライドしてくる）
+const CHIP_ORDER = ['symbol', 'direction', 'result', 'rule_kept', 'rr', 'tags'];
+function nextChip(key) {
+  return CHIP_ORDER[CHIP_ORDER.indexOf(key) + 1] || null;
+}
+
+function buildRR(t) {
+  const has = t?.rr != null;
+  const input = h('input', {
+    class: `rrin${has ? ` ${rrClass(t.rr)}` : ''}`,
+    type: 'text',
+    inputmode: 'decimal',
+    enterkeyhint: 'done',
+    autocomplete: 'off',
+    placeholder: '--',
+    'aria-label': 'RR（リスクリワード）',
+    value: has ? `${t.rr > 0 ? '+' : ''}${fmtNum(t.rr)}` : '',
+  });
+  const commit = () => {
+    const v = parseRR(input.value);
+    if (Number.isNaN(v)) {
+      toast('RRは「2.4」「-1」みたいに数字で入れてな');
+      input.value = has ? `${t.rr > 0 ? '+' : ''}${fmtNum(t.rr)}` : '';
+      return;
+    }
+    const cur = t?.rr ?? null;
+    if (v === cur) return;
+    if (v != null) state.slideTo = 'tags';
+    setTradeField('rr', v);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+  input.addEventListener('change', commit);
+  return h('div', { class: `cgroup rr${has ? ' set' : ''}`, role: 'group', 'aria-label': 'RR', dataset: { key: 'rr' } },
+    h('span', { class: 'clabel' }, 'RR'), input, h('span', { class: 'rrsuf' }, 'R'));
+}
+
 function buildChips() {
   const t = chipTarget();
   const items = [];
-  const group = (label, options, key, colorOf, showLabel = false) => h('div', { class: 'cgroup', role: 'group', 'aria-label': label },
+  const group = (label, options, key, colorOf, showLabel = false) => h('div', { class: 'cgroup', role: 'group', 'aria-label': label, dataset: { key } },
     showLabel ? h('span', { class: 'clabel' }, label) : null,
     options.map(([value, text]) => {
       const on = !!t && t[key] === value;
       return h('button', {
         class: `${colorOf ? colorOf(value) : ''}${on ? ' on' : ''}`,
         'aria-pressed': on ? 'true' : 'false',
-        onclick: () => setTradeField(key, on ? null : value),
+        onclick: () => {
+          if (!on) state.slideTo = nextChip(key);
+          setTradeField(key, on ? null : value);
+        },
       }, text);
     }));
   items.push(group('銘柄', state.settings.symbols.map((s) => [s, s]), 'symbol'));
   items.push(group('方向', DIRECTIONS, 'direction'));
   items.push(group('結果', RESULTS, 'result', (v) => v));
   items.push(group('ルール', RULES, 'rule_kept', (v) => (v ? 'win' : 'loss'), true));
+  items.push(buildRR(t));
   const n = t?.tags?.length || 0;
-  items.push(h('button', { class: `cpill${n ? ' on' : ''}`, onclick: openTagSheet }, n ? `# 根拠 ${n}` : '# 根拠'));
+  items.push(h('button', { class: `cpill${n ? ' on' : ''}`, dataset: { key: 'tags' }, onclick: openTagSheet }, n ? `# 根拠 ${n}` : '# 根拠'));
   const row = h('div', { class: 'chips more' }, items);
   // 右にまだボタンがあるときは、右端をうすくして「横にスクロールできる」と分かるようにする
   const updateFade = () => row.classList.toggle('more', row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
@@ -1302,10 +1389,37 @@ function viewSeg() {
 
 function homeTop() {
   return h('header', { class: 'topbar' },
-    h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, 'TRADE MEMO'), h('span', { class: 'brand-title' }, 'トレードメモ')),
+    h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, 'TRADE MEMO'), h('span', { class: 'brand-title' }, 'トレードメモ')));
+}
+
+// ---------------------------------------------------------
+// 画面の下の操作バー（片手で届くように、押すところは下にまとめる）
+// ---------------------------------------------------------
+function homeDock() {
+  return h('nav', { class: 'dock', 'aria-label': '操作' },
     viewSeg(),
+    h('span', { class: 'dock-space' }),
     h('button', { class: 'iconbtn', 'aria-label': '更新', onclick: refreshCurrent }, icon('refresh')),
     h('button', { class: 'iconbtn', 'aria-label': '設定', onclick: () => go('settings') }, icon('gear')));
+}
+
+function backDock(right) {
+  return h('nav', { class: 'dock', 'aria-label': '操作' },
+    h('button', { class: 'dockbtn', onclick: back }, icon('back'), '戻る'),
+    h('span', { class: 'dock-space' }),
+    right || null);
+}
+
+function talkDock() {
+  return backDock(h('button', {
+    class: 'iconbtn',
+    'aria-label': 'メニュー',
+    onclick: () => openTradeMenu(tradesById.get(state.talkTradeId)),
+  }, icon('more')));
+}
+
+function settingsDock() {
+  return backDock(null);
 }
 
 function dayHead(v) {
@@ -1440,11 +1554,11 @@ function talkTop() {
   const t = tradesById.get(state.talkTradeId);
   const d = t ? new Date(t.started_at || t.created_at) : null;
   return h('header', { class: 'topbar center' },
-    h('button', { class: 'iconbtn', 'aria-label': '戻る', onclick: back }, icon('back')),
+    h('span'),
     h('div', { class: 'ttl' },
       h('div', { class: 'ttl-main' }, t?.symbol || 'トレード', t?.direction ? h('span', { class: 'ttl-dir' }, dirLabel(t.direction)) : null),
       d ? h('div', { class: 'ttl-sub' }, `${d.getMonth() + 1}月${d.getDate()}日 ${WD[d.getDay()]}曜日`) : null),
-    h('button', { class: 'iconbtn', 'aria-label': 'メニュー', onclick: () => openTradeMenu(t) }, icon('more')));
+    h('span'));
 }
 
 function talkMain() {
@@ -1468,7 +1582,7 @@ function talkMain() {
 // ---------------------------------------------------------
 function settingsTop() {
   return h('header', { class: 'topbar center' },
-    h('button', { class: 'iconbtn', 'aria-label': '戻る', onclick: back }, icon('back')),
+    h('span'),
     h('div', { class: 'ttl' }, h('div', { class: 'ttl-main' }, '設定')),
     h('span'));
 }

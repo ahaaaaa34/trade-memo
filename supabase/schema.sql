@@ -15,6 +15,7 @@ create table if not exists public.trades (
   direction       text check (direction in ('long', 'short')),           -- ロング / ショート
   result          text check (result in ('win', 'loss', 'be')),          -- 勝ち / 負け / 建値
   rule_kept       boolean,                                               -- ルールを守れたか
+  rr              numeric,                                               -- RR（+2.4 / -1 など）
   tags            text[] not null default '{}',                          -- 根拠タグ
   preview         text not null default '',                              -- 一覧に出す最新メッセージ
   started_at      timestamptz not null default now(),                    -- いちばん古いメッセージの日時
@@ -22,6 +23,9 @@ create table if not exists public.trades (
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now()
 );
+
+-- 前のバージョンで作った人用：RR の列を足す（もうあれば何もしない）
+alter table public.trades add column if not exists rr numeric;
 
 create index if not exists trades_user_last_idx    on public.trades (user_id, last_message_at desc);
 create index if not exists trades_user_created_idx on public.trades (user_id, created_at desc);

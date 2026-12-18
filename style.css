@@ -366,7 +366,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .fab {
   position: absolute;
   right: 18px;
-  bottom: calc(env(safe-area-inset-bottom) + 22px);
+  bottom: calc(env(safe-area-inset-bottom) + 76px);
   height: 52px;
   padding: 0 22px 0 18px;
   border-radius: 999px;
@@ -606,7 +606,7 @@ button:disabled { opacity: 0.45; cursor: default; }
    ========================================================= */
 .composer {
   flex: none;
-  margin: 0 10px calc(env(safe-area-inset-bottom) + 10px);
+  margin: 0 10px 4px;
   background: var(--panel);
   border: 1px solid var(--hair);
   border-radius: 26px;
@@ -648,6 +648,57 @@ button:disabled { opacity: 0.45; cursor: default; }
 .cgroup button.on.win { background: var(--win); color: var(--on-color); }
 .cgroup button.on.loss { background: var(--loss); color: var(--on-color); }
 .cgroup button.on.be { background: var(--be); color: var(--on-color); }
+
+/* RR の入力（ボタンの並びの中） */
+.cgroup.rr { padding: 0 12px 0 2px; }
+.cgroup.rr:focus-within { border-color: var(--accent); }
+.rrin {
+  width: 3.4em;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--text);
+  padding: 4px 2px;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+}
+.rrin::placeholder { color: var(--sub); font-weight: 400; }
+.rrin.win { color: var(--win); }
+.rrin.loss { color: var(--loss); }
+.rrin.be { color: var(--be); }
+.rrsuf { font-size: 13px; color: var(--sub); }
+
+/* =========================================================
+   画面の下の操作バー（片手で届くように、押すところは下にまとめる）
+   ========================================================= */
+.dock {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px calc(env(safe-area-inset-bottom) + 8px) 14px;
+  background: var(--bg);
+}
+.main + .dock { border-top: 1px solid var(--line); }
+.dock-space { flex: 1; }
+.dockbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 16px 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+.dockbtn .ic { width: 22px; height: 22px; }
+.dockbtn:active { background: var(--line); }
 .cpill {
   flex: none;
   display: inline-flex;
@@ -904,12 +955,27 @@ textarea.sinput { resize: vertical; line-height: 1.6; }
   color: #FAF7F2;
 }
 .vbar {
-  display: grid;
-  grid-template-columns: 44px 1fr 44px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  padding: calc(env(safe-area-inset-top) + 6px) 8px 6px;
+  gap: 4px;
+  padding: calc(env(safe-area-inset-top) + 12px) 8px 8px;
   flex: none;
 }
+.vclose {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 22px 0 16px;
+  border: 1px solid rgba(250, 247, 242, 0.22);
+  border-radius: 999px;
+  background: transparent;
+  color: #FAF7F2;
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+.vclose .ic { width: 18px; height: 18px; }
 .vbar .iconbtn, .vnav .iconbtn { color: #FAF7F2; }
 .vcount {
   text-align: center;
