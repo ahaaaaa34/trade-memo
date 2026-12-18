@@ -1045,3 +1045,83 @@ textarea.sinput { resize: vertical; line-height: 1.6; }
 }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* =========================================================
+   ホーム（カレンダー）
+   ========================================================= */
+.cal { max-width: 560px; margin: 0 auto; padding: 6px 2px 0; }
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 8px; }
+.cal-title {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 10px;
+}
+.cal-title .y { font-size: 12px; letter-spacing: 0.24em; color: var(--sub); font-variant-numeric: tabular-nums lining-nums; }
+.cal-title .mo { font-family: var(--serif); font-size: 32px; font-weight: 600; letter-spacing: 0.02em; font-variant-numeric: lining-nums; }
+.cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-week span { text-align: center; font-size: 11px; letter-spacing: 0.14em; color: var(--sub); padding: 6px 0 8px; }
+.cal-week .sun, .cday.sun .n { color: var(--sun); }
+.cal-week .sat, .cday.sat .n { color: var(--sat); }
+.cal-grid { gap: 5px; }
+.cday {
+  aspect-ratio: 1 / 1.18;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 6px 0 0;
+  min-width: 0;
+  font: inherit;
+}
+.cday.out { visibility: hidden; }
+.cday .n {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.cday:not(.has) .n { color: var(--sub); }
+.cday.has { background: var(--panel); border-color: var(--hair); box-shadow: var(--shadow-card); cursor: pointer; }
+.cday.has .n { font-weight: 600; }
+.cday.has:active { transform: scale(0.96); }
+.cday.today .n { background: var(--accent); color: var(--on-accent) !important; font-weight: 600; }
+.cday .dots { display: flex; align-items: center; gap: 3px; margin-top: 4px; height: 6px; }
+.cday .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.cday .dots i.win { background: var(--win); }
+.cday .dots i.loss { background: var(--loss); }
+.cday .dots i.be { background: var(--be); }
+.cday .dots b { font-size: 8.5px; font-weight: 600; color: var(--sub); }
+.cday .r { margin-top: 4px; font-size: 9.5px; font-weight: 600; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; color: var(--sub); white-space: nowrap; }
+.plus { color: var(--win) !important; }
+.minus { color: var(--loss) !important; }
+.cal-sum {
+  margin: 22px 0 0;
+  padding: 16px 6px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 22px;
+  box-shadow: var(--shadow-card);
+}
+.stat { text-align: center; min-width: 0; }
+.stat + .stat { border-left: 1px solid var(--line); }
+.stat .v { font-family: var(--serif); font-size: 24px; font-weight: 600; font-variant-numeric: lining-nums; white-space: nowrap; }
+.stat .k { margin-top: 2px; font-size: 10.5px; letter-spacing: 0.16em; color: var(--sub); }
+.cal-sub { text-align: center; margin: 12px 0 0; font-size: 12px; letter-spacing: 0.1em; color: var(--sub); }
+.cal-hint { text-align: center; margin: 6px 0 0; font-size: 11.5px; letter-spacing: 0.06em; color: var(--sub); opacity: 0.8; }
+
+/* カレンダーから飛んできたトレードの見出しを、少しだけ光らせる */
+.session.flash { animation: flash 1.6s ease-out; border-radius: 20px; }
+@keyframes flash { 0%, 30% { background: var(--accent-weak); } 100% { background: transparent; } }

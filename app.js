@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -27,7 +27,9 @@ let sb = null;
 const state = {
   user: null,
   settings: { tags: [], symbols: [...DEFAULT_SYMBOLS] },
-  view: localStorage.getItem(LS.view) === 'single' ? 'single' : 'list',
+  view: 'home',          // 開いたらまずホーム（カレンダー）。ホーム／一覧／区切り
+  cal: { y: new Date().getFullYear(), m: new Date().getMonth(), days: new Map(), loaded: false },
+  jump: null,            // カレンダーで選んだ日（区切りでその日まで読み込んで、そこを見せる）
   screen: 'boot',
   trades: [],            // 一覧型：最近やりとりした順
   tradesHasMore: false,
@@ -350,6 +352,7 @@ const SCREENS = {
   boot: { main: bootMain },
   setup: { main: setupMain },
   login: { main: loginMain },
+  home: { top: safeTop, main: homeMain, dock: homeDock, extra: homeFab },
   list: { top: safeTop, main: listMain, dock: homeDock, extra: listFab },
   single: { top: safeTop, main: singleMain, bottom: composer, dock: homeDock },
   talk: { top: talkTop, main: talkMain, bottom: composer, dock: talkDock },
@@ -445,6 +448,17 @@ function applyScroll(main, mode, prev) {
       if (r.bottom > m.bottom - 8) main.scrollTop += r.bottom - m.bottom + 16;
       else if (r.top < m.top + 8) main.scrollTop -= m.top - r.top + 16;
     }
+  } else if (mode === 'jump') {
+    // カレンダーで選んだ日の、最初のトレードを上に出す
+    const el = state.jump ? main.querySelector(`.session[data-day="${state.jump.key}"]`) : null;
+    if (el) {
+      main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - 6;
+      el.classList.add('flash');
+    } else {
+      main.dataset.stick = '1';
+      main.scrollTop = main.scrollHeight;
+    }
+    state.jump = null;
   } else if (mode === 'keep' && prev) {
     main.scrollTop = prev.top;
   } else {
@@ -460,8 +474,12 @@ function applyScroll(main, mode, prev) {
 // 画面の移動
 // ---------------------------------------------------------
 const LOADERS = {
+  home: () => loadCalendar(),
   list: () => loadTrades(true),
-  single: () => loadSingle(true),
+  single: async () => {
+    await loadSingle(true);
+    if (state.jump) await loadBackTo(state.jump);
+  },
   talk: () => loadTalk(state.talkTradeId),
 };
 
@@ -482,7 +500,7 @@ async function go(screen, opts = {}) {
   try {
     await loader();
     if (state.screen !== screen) return;
-    refreshMain(CHAT_SCREENS.includes(screen) ? 'bottom' : 'keep');
+    refreshMain(screen === 'single' && state.jump ? 'jump' : CHAT_SCREENS.includes(screen) ? 'bottom' : 'keep');
     refreshTop();
     refreshChips();
   } catch (e) {
@@ -497,7 +515,7 @@ async function goHome(fromPop = false) {
     const { error } = await sb.from('trades').delete().eq('id', prev.id);
     if (!error) dropTrade(prev.id);
   }
-  go(state.view === 'single' ? 'single' : 'list', { fromPop });
+  go(state.view, { fromPop });
 }
 
 function back() {
@@ -512,9 +530,9 @@ window.addEventListener('popstate', () => {
 function setView(v) {
   state.view = v;
   state.appendTo = null;
-  localStorage.setItem(LS.view, v);
-  if (state.screen === 'settings') { refreshMain('keep'); return; }
-  go(v === 'single' ? 'single' : 'list');
+  if (v !== 'single') state.jump = null;
+  if (state.screen === 'settings') { refreshMain('keep'); return Promise.resolve(); }
+  return go(v);
 }
 
 function resetDraft() {
@@ -591,6 +609,40 @@ async function loadMessagesFor(ids) {
     const merged = [...list, ...pending];
     sortMsgs(merged);
     messagesByTrade.set(id, merged);
+  }
+}
+
+// ホームのカレンダー：表示している月のトレードを、日ごとにまとめる
+async function loadCalendar() {
+  const { y, m } = state.cal;
+  const from = new Date(y, m, 1);
+  const to = new Date(y, m + 1, 1);
+  const { data, error } = await sb.from('trades')
+    .select('id,symbol,direction,result,rule_kept,rr,started_at,created_at')
+    .gte('started_at', from.toISOString())
+    .lt('started_at', to.toISOString())
+    .order('started_at', { ascending: true });
+  if (error) throw error;
+  const days = new Map();
+  for (const t of data || []) {
+    const k = dayKey(t.started_at || t.created_at);
+    if (!days.has(k)) days.set(k, []);
+    days.get(k).push(t);
+  }
+  if (state.cal.y !== y || state.cal.m !== m) return; // 読み込み中に月を変えた
+  state.cal.days = days;
+  state.cal.list = data || [];
+  state.cal.loaded = true;
+}
+
+// 区切り型で、カレンダーで選んだ日まで、さかのぼって読み込む
+async function loadBackTo(jump) {
+  const has = () => state.singleTrades.some((t) => dayKey(t.started_at || t.created_at) === jump.key);
+  let guard = 0;
+  while (state.singleHasMore && guard++ < 40) {
+    const oldest = state.singleTrades[0];
+    if (oldest && new Date(oldest.created_at) <= jump.start && has()) break;
+    await loadSingle(false);
   }
 }
 
@@ -1216,9 +1268,11 @@ function sessionHead(t, { link = false } = {}) {
     chev);
   const badges = tradeBadges(t);
   const parts = [date, title, badges.length ? h('div', { class: 'badges center' }, badges) : null];
-  if (!link) return h('header', { class: 'session' }, parts);
+  const day = dayKey(t.started_at || t.created_at);
+  if (!link) return h('header', { class: 'session', dataset: { day } }, parts);
   return h('button', {
     class: 'session link',
+    dataset: { day },
     'aria-label': `${tradeTitle(t)}を開く`,
     onclick: () => go('talk', { tradeId: t.id }),
   }, parts);
@@ -1485,9 +1539,13 @@ function loginMain() {
 // 画面：一覧型・区切り型（共通の上のバー）
 // ---------------------------------------------------------
 function viewSeg() {
+  const b = (v, label) => h('button', {
+    class: state.view === v ? 'on' : '',
+    'aria-pressed': String(state.view === v),
+    onclick: () => setView(v),
+  }, label);
   return h('div', { class: 'seg', role: 'group', 'aria-label': '表示の切り替え' },
-    h('button', { class: state.view === 'list' ? 'on' : '', 'aria-pressed': String(state.view === 'list'), onclick: () => setView('list') }, '一覧'),
-    h('button', { class: state.view === 'single' ? 'on' : '', 'aria-pressed': String(state.view === 'single'), onclick: () => setView('single') }, '区切り'));
+    b('home', 'ホーム'), b('list', '一覧'), b('single', '区切り'));
 }
 
 // ホームには上のバーを出さない（画面の上の端のすき間だけ空ける）
@@ -1590,6 +1648,105 @@ function listMain() {
   }
   main.append(h('div', { style: 'height:96px' }));
   return main;
+}
+
+// ---------------------------------------------------------
+// 画面：ホーム（カレンダー）
+// 書いた日に印が付く。日付をタップすると、区切りでその日のトレードに飛ぶ。
+// ---------------------------------------------------------
+function moveMonth(delta) {
+  const d = delta == null ? new Date() : new Date(state.cal.y, state.cal.m + delta, 1);
+  state.cal = { y: d.getFullYear(), m: d.getMonth(), days: new Map(), loaded: false };
+  refreshMain('keep');
+  loadCalendar().then(() => { if (state.screen === 'home') refreshMain('keep'); }, (e) => fail(e, '読み込みに失敗'));
+}
+
+function jumpToDay(date) {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  state.jump = { key: dayKey(start), start };
+  state.view = 'single';
+  state.appendTo = null;
+  go('single');
+}
+
+function sumR(list) {
+  const rs = list.map((t) => t.rr).filter((v) => v != null).map(Number);
+  return rs.length ? rs.reduce((a, b) => a + b, 0) : null;
+}
+
+function homeMain() {
+  const main = h('main', { class: 'main' });
+  const { y, m, days, loaded } = state.cal;
+  const today = new Date();
+  const now = new Date(today.getFullYear(), today.getMonth(), 1);
+  const isThis = y === now.getFullYear() && m === now.getMonth();
+
+  const head = h('div', { class: 'cal-head' },
+    h('button', { class: 'iconbtn', 'aria-label': '前の月', onclick: () => moveMonth(-1) }, icon('left')),
+    h('button', {
+      class: 'cal-title',
+      'aria-label': '今月に戻る',
+      onclick: () => { if (!isThis) moveMonth(null); },
+    }, h('span', { class: 'y' }, `${y}`), h('span', { class: 'mo' }, `${m + 1}月`)),
+    h('button', { class: 'iconbtn', 'aria-label': '次の月', onclick: () => moveMonth(1) }, icon('right')));
+
+  const week = h('div', { class: 'cal-week' },
+    ...WD.map((w, i) => h('span', { class: wdClass(i).trim() }, w)));
+
+  const grid = h('div', { class: 'cal-grid' });
+  const first = new Date(y, m, 1).getDay();
+  const nDays = new Date(y, m + 1, 0).getDate();
+  for (let i = 0; i < first; i++) grid.append(h('span', { class: 'cday out' }));
+  for (let d = 1; d <= nDays; d++) {
+    const date = new Date(y, m, d);
+    const list = days.get(dayKey(date)) || [];
+    const isToday = date.toDateString() === today.toDateString();
+    const cls = `cday${wdClass(date.getDay())}${isToday ? ' today' : ''}${list.length ? ' has' : ''}`;
+    const kids = [h('span', { class: 'n' }, String(d))];
+    if (list.length) {
+      const dots = h('span', { class: 'dots' },
+        ...list.slice(0, 4).map((t) => h('i', { class: t.result || '' })));
+      if (list.length > 4) dots.append(h('b', {}, `+${list.length - 4}`));
+      kids.push(dots);
+      const r = sumR(list);
+      if (r != null) kids.push(h('span', { class: `r ${r > 0 ? 'plus' : r < 0 ? 'minus' : ''}` }, fmtRR(r)));
+    }
+    grid.append(list.length
+      ? h('button', { class: cls, 'aria-label': `${m + 1}月${d}日 トレード${list.length}件`, onclick: () => jumpToDay(date) }, ...kids)
+      : h('span', { class: cls }, ...kids));
+  }
+
+  const all = state.cal.list || [];
+  const win = all.filter((t) => t.result === 'win').length;
+  const loss = all.filter((t) => t.result === 'loss').length;
+  const be = all.filter((t) => t.result === 'be').length;
+  const kept = all.filter((t) => t.rule_kept === true).length;
+  const broke = all.filter((t) => t.rule_kept === false).length;
+  const r = sumR(all);
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '--');
+  const stat = (v, k, cls = '') => h('div', { class: 'stat' }, h('div', { class: `v ${cls}` }, v), h('div', { class: 'k' }, k));
+  const sum = h('section', { class: 'cal-sum', 'aria-label': `${m + 1}月のまとめ` },
+    stat(loaded ? String(all.length) : '…', 'トレード'),
+    stat(loaded ? pct(win, win + loss) : '…', '勝率'),
+    stat(loaded ? (r == null ? '--' : fmtRR(r)) : '…', '合計R', r == null ? '' : r > 0 ? 'plus' : r < 0 ? 'minus' : ''),
+    stat(loaded ? pct(kept, kept + broke) : '…', 'ルール'));
+  const sub = h('p', { class: 'cal-sub' }, loaded && all.length
+    ? `勝ち ${win} ・ 負け ${loss} ・ 建値 ${be}`
+    : loaded ? 'この月はまだ記録なし' : '読み込み中…');
+
+  main.append(h('div', { class: 'cal' }, head, week, grid, sum, sub,
+    h('p', { class: 'cal-hint' }, '書いた日をタップすると、その日のトレードに飛ぶ')));
+  main.append(h('div', { style: 'height:96px' }));
+  return main;
+}
+
+function homeFab() {
+  return h('button', {
+    class: 'fab',
+    onclick: () => {
+      setView('single').then(() => $app.querySelector('.composer textarea')?.focus());
+    },
+  }, icon('pen'), '書く');
 }
 
 function listFab() {
@@ -1721,8 +1878,6 @@ function settingsMain() {
   return h('main', { class: 'main' },
     listEditor('根拠タグ', state.settings.tags, 'FVG'),
     listEditor('銘柄', state.settings.symbols, 'NQ'),
-    h('div', { class: 'group-label' }, '表示（開いたときは前回の表示になる）'),
-    h('section', { class: 'card' }, viewSeg()),
     h('div', { class: 'group-label' }, 'アカウント'),
     h('section', { class: 'card' },
       h('p', { class: 'kv' }, state.user?.email || ''),
@@ -1760,7 +1915,7 @@ async function afterLogin(user) {
   state.user = user;
   $toast.classList.remove('show');
   await loadSettings();
-  go(state.view === 'single' ? 'single' : 'list');
+  go(state.view);
   // 受け取った画像があれば、裏で WebP に直しておく
   convertInbox().then((changed) => { if (changed) refreshCurrent(); });
 }
