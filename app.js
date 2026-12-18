@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1322,37 +1322,52 @@ function renderEntry(m, skipDay = null) {
   if (state.editing === m.id && !m.pending) {
     el.classList.add('editing');
     el.append(inlineEditor(m));
-    return el;
+  } else if (m.body) {
+    el.append(h('div', { class: 'entry-text' }, m.body));
   }
-  if (m.body) el.append(h('div', { class: 'entry-text' }, m.body));
-  // 長押し → その場で文字を直す
-  if (!m.pending) attachLongPress(el, () => startInlineEdit(m));
+  // 長押し → その場で文字を直す（画面は描き直さず、文章のところだけ入力欄に入れ替える）
+  if (!m.pending) attachLongPress(el, () => startInlineEdit(findMessage(m.id) || m, el));
   return el;
 }
 
 // ---------------------------------------------------------
 // その場で文字を直す（長押し）
 // ---------------------------------------------------------
-function startInlineEdit(m) {
-  if (state.editing && state.editing !== m.id && state.editDraft !== (findMessage(state.editing)?.body || '')) {
-    toast('先に、直してる途中の文を保存するかやめるかしてな');
-    return;
+function startInlineEdit(m, el) {
+  if (state.editing === m.id) return;
+  if (state.editing) {
+    if (state.editDraft !== (findMessage(state.editing)?.body || '')) {
+      toast('先に、直してる途中の文を保存するかやめるかしてな');
+      return;
+    }
+    restoreInline();
   }
   state.editing = m.id;
   state.editDraft = m.body || '';
-  refreshMain('keep');
-  const ta = $app.querySelector('.inline-edit textarea');
-  if (ta) {
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
-    ta.closest('.entry')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }
+  const txt = el.querySelector(':scope > .entry-text');
+  const ed = inlineEditor(m);
+  if (txt) txt.replaceWith(ed); else el.append(ed);
+  el.classList.add('editing');
+  const ta = ed.querySelector('textarea');
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+
+// 入力欄を元の文章に戻す（text があれば、その文章にする）
+function restoreInline(text = null) {
+  const ed = $app.querySelector('.inline-edit');
+  if (!ed) return;
+  const el = ed.closest('.entry');
+  const m = findMessage(state.editing);
+  const body = text != null ? text : (m?.body || '');
+  if (body) ed.replaceWith(h('div', { class: 'entry-text' }, body)); else ed.remove();
+  el?.classList.remove('editing');
 }
 
 function stopInlineEdit() {
+  restoreInline();
   state.editing = null;
   state.editDraft = '';
-  refreshMain('keep');
 }
 
 function findMessage(id) {
@@ -1372,11 +1387,14 @@ async function saveInlineEdit(m, btn) {
   try {
     const { data, error } = await sb.from('messages').update({ body, edited: true }).eq('id', m.id).select().single();
     if (error) throw error;
+    const el = $app.querySelector('.inline-edit')?.closest('.entry');
     replaceMessage(m.id, data);
+    restoreInline(data.body);
     state.editing = null;
     state.editDraft = '';
-    refreshMain('keep');
-    refreshTop();
+    // 時刻のところに「編集済」を付ける
+    const t = el?.querySelector('.entry-time');
+    if (t && !t.textContent.endsWith('編集済')) t.textContent += '  ·  編集済';
     toast('保存した');
   } catch (e) {
     btn.disabled = false;
@@ -1386,7 +1404,7 @@ async function saveInlineEdit(m, btn) {
 }
 
 function inlineEditor(m) {
-  const ta = h('textarea', { rows: 2, 'aria-label': '文字を直す', placeholder: '文字を書く' });
+  const ta = h('textarea', { class: 'entry-text', rows: 1, 'aria-label': '文字を直す', placeholder: '文字を書く' });
   ta.value = state.editDraft;
   const grow = () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; };
   ta.addEventListener('input', () => { state.editDraft = ta.value; grow(); });

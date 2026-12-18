@@ -1165,27 +1165,32 @@ textarea.sinput { resize: vertical; line-height: 1.6; }
 .mp-m.cur { background: var(--select); color: var(--on-select); border-color: transparent; }
 .mp-m.cur .cnt { color: var(--on-select); opacity: 0.8; }
 
-/* 長押しで、その場で文字を直す */
+/* 長押しで、その場で文字を直す（文字は元の文章とまったく同じ位置・大きさ。枠は外側に描くだけ） */
 .entry.editing { -webkit-user-select: text; user-select: text; }
-.inline-edit { padding: 8px 12px 12px; }
-.inline-edit textarea {
+.inline-edit textarea.entry-text {
   display: block;
   width: 100%;
-  min-height: 56px;
+  margin: 0;
   resize: none;
-  border: 1px solid var(--accent);
-  border-radius: 14px;
-  background: var(--field);
+  border: 0;
+  outline: none;
+  overflow: hidden;
   color: var(--text);
-  padding: 10px 12px;
   font: inherit;
   font-size: 15.5px;
   line-height: 1.85;
   letter-spacing: 0.02em;
-  outline: none;
-  overflow: hidden;
+  background: transparent;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background-color: var(--field);
+  background-clip: padding-box;
 }
-.ie-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+/* 枠を左右 8px 内側に描くぶん、文字の余白を 8px 減らして、文字の位置は元と同じにする */
+.inline-edit { padding: 0 8px; }
+.inline-edit textarea.entry-text { padding: 6px 11px 15px; }
+.reel + .inline-edit textarea.entry-text { padding: 12px 10px 16px; }
+.ie-bar { display: flex; align-items: center; gap: 6px; padding: 4px 4px 12px; }
 .ie-bar button {
   border: 1px solid var(--line);
   background: transparent;
