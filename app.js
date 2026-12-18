@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -204,9 +204,44 @@ function canon(t) {
   return t;
 }
 
+// 書き込みが1つも無いトレード（銘柄などを選んでても、書き込みが無ければ空あつかい）
 function isEmptyTrade(t) {
-  return !(messagesByTrade.get(t.id)?.length)
-    && !t.symbol && !t.direction && !t.result && t.rule_kept == null && !(t.tags?.length);
+  return !(messagesByTrade.get(t.id)?.length);
+}
+
+// 書き込みが無くて、作ってから10分以上たったトレードを消す。
+// 念のため、サーバーで書き込みが本当に無いのを確かめてから消す。消したIDを返す。
+const EMPTY_GRACE_MS = 10 * 60 * 1000;
+async function sweepEmpty(rows) {
+  try {
+    const now = Date.now();
+    const busy = (id) => (messagesByTrade.get(id) || []).some((x) => x.pending);
+    const cand = rows.filter((t) => !t.preview && !busy(t.id) && t.id !== state.talkTradeId
+      && now - new Date(t.created_at).getTime() > EMPTY_GRACE_MS).map((t) => t.id);
+    if (!cand.length) return new Set();
+    const { data, error } = await sb.from('messages').select('trade_id').in('trade_id', cand);
+    if (error) return new Set();
+    const has = new Set(data.map((r) => r.trade_id));
+    const gone = cand.filter((id) => !has.has(id));
+    if (!gone.length) return new Set();
+    const del = await sb.from('trades').delete().in('id', gone);
+    if (del.error) return new Set();
+    for (const id of gone) dropTrade(id);
+    return new Set(gone);
+  } catch {
+    return new Set();
+  }
+}
+
+// 記録を消したあと、そのトレードに何も残ってなかったらトレードも消す。消したら true
+async function deleteTradeIfEmpty(tradeId) {
+  const { data, error } = await sb.from('messages').select('id').eq('trade_id', tradeId).limit(1);
+  if (error || data.length) return false;
+  const del = await sb.from('trades').delete().eq('id', tradeId);
+  if (del.error) return false;
+  dropTrade(tradeId);
+  if (state.appendTo === tradeId) state.appendTo = null;
+  return true;
 }
 
 function dropTrade(id) {
@@ -315,8 +350,8 @@ const SCREENS = {
   boot: { main: bootMain },
   setup: { main: setupMain },
   login: { main: loginMain },
-  list: { top: homeTop, main: listMain, dock: homeDock, extra: listFab },
-  single: { top: homeTop, main: singleMain, bottom: composer, dock: homeDock },
+  list: { top: safeTop, main: listMain, dock: homeDock, extra: listFab },
+  single: { top: safeTop, main: singleMain, bottom: composer, dock: homeDock },
   talk: { top: talkTop, main: talkMain, bottom: composer, dock: talkDock },
   settings: { top: settingsTop, main: settingsMain, dock: settingsDock },
 };
@@ -534,7 +569,8 @@ async function loadTrades(reset) {
     .order('last_message_at', { ascending: false })
     .range(from, from + PAGE);
   if (error) throw error;
-  const page = data.slice(0, PAGE).map(canon);
+  const gone = await sweepEmpty(data.slice(0, PAGE));
+  const page = data.slice(0, PAGE).filter((t) => !gone.has(t.id)).map(canon);
   await loadCovers(page);
   state.trades = reset ? page : [...state.trades, ...page];
   state.tradesHasMore = data.length > PAGE;
@@ -564,7 +600,8 @@ async function loadSingle(reset) {
   if (before) q = q.lt('created_at', before);
   const { data, error } = await q;
   if (error) throw error;
-  const page = data.slice(0, PAGE).reverse().map(canon);
+  const gone = await sweepEmpty(data.slice(0, PAGE));
+  const page = data.slice(0, PAGE).reverse().filter((t) => !gone.has(t.id)).map(canon);
   await loadMessagesFor(page.map((t) => t.id));
   state.singleTrades = reset ? page : [...page, ...state.singleTrades];
   state.singleHasMore = data.length > PAGE;
@@ -893,9 +930,16 @@ async function deleteMessage(m) {
     if (error) throw error;
     removeMessage(m.id);
     if (m.images.length) await removeImages(m.images);
+    // 最後の1つやったら、空になったトレードも消す
+    const gone = await deleteTradeIfEmpty(m.trade_id).catch(() => false);
+    toast('削除した');
+    if (gone && state.screen === 'talk' && state.talkTradeId === m.trade_id) {
+      back();
+      return;
+    }
     refreshMain('keep');
     refreshTop();
-    toast('削除した');
+    refreshChips();
   } catch (e) {
     fail(e, '削除に失敗');
   }
@@ -1439,9 +1483,9 @@ function viewSeg() {
     h('button', { class: state.view === 'single' ? 'on' : '', 'aria-pressed': String(state.view === 'single'), onclick: () => setView('single') }, '区切り'));
 }
 
-function homeTop() {
-  return h('header', { class: 'topbar' },
-    h('div', { class: 'brand' }, h('span', { class: 'brand-title' }, 'Tradememo')));
+// ホームには上のバーを出さない（画面の上の端のすき間だけ空ける）
+function safeTop() {
+  return h('div', { class: 'safe-top' });
 }
 
 // ---------------------------------------------------------
