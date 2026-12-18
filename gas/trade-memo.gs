@@ -39,8 +39,8 @@ function config() {
     uid: String(p.getProperty('USER_ID') || '').trim(),
     token: String(p.getProperty('TOKEN') || '').trim(),
   };
-  // Supabase の秘密のキーは apikey ヘッダーだけに付ける
-  c.headers = { apikey: c.key };
+  // Supabase の秘密のキー。画像の置き場（Storage）は Authorization も見るから、両方に付ける
+  c.headers = { apikey: c.key, Authorization: 'Bearer ' + c.key };
   return c;
 }
 
