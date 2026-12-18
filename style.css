@@ -436,7 +436,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 /* 区切り型：見出しを押すとそのトレードが開く（右の › が目印） */
 .session-chev { width: 18px; height: 18px; color: var(--accent); vertical-align: 1px; margin-left: 4px; }
 /* 見出しのすぐ下の記録は、上の空きを小さく */
-.session + .entry { margin-top: 14px; }
+.session + .tbox { margin-top: 14px; }
 
 /* 区切り型：トレードの終わりの「追記」 */
 .append-row { display: flex; justify-content: center; margin: 12px 0 2px; }
@@ -503,34 +503,44 @@ button:disabled { opacity: 0.45; cursor: default; }
 .daysep .wd.sat { color: var(--sat); }
 
 .entry {
-  margin: 26px 0 0;
+  position: relative;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
 }
 .entry.pending { opacity: 0.55; }
+/* 箱の中の区切り：記録と記録のあいだに細い線 */
+.entry + .entry::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 18px;
+  height: 1px;
+  background: var(--line);
+}
 .entry-time {
-  text-align: center;
-  font-size: 11.5px;
+  padding: 14px 18px 0;
+  font-size: 11px;
   letter-spacing: 0.16em;
   color: var(--sub);
   font-variant-numeric: tabular-nums;
-  margin-bottom: 6px;
 }
 
-/* 1回で送った記録 = 1枚のカード（画像と文章のセットが一目で分かるように） */
-.entry-card {
+/* 同じトレードの記録 = 1つの箱（記録ごとに時刻を付けて、細い線で区切る） */
+.tbox {
   background: var(--panel);
   border: 1px solid var(--hair);
   border-radius: 22px;
   box-shadow: var(--shadow-card);
   overflow: hidden;
   container-type: inline-size;
+  margin-top: 26px;
 }
 
-/* 区切り型：タップで追記先にできるカード。追記中のトレードは、ふちを色付きに */
-.entry.tappable .entry-card { cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; }
-.entry.sel .entry-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-card); }
+/* 区切り型：タップで追記先にできる箱。追記中のトレードは、ふちを色付きに */
+.tbox.tappable { cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; }
+.tbox.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-card); }
 
 /*
   画像の列（カードの内側）。はみ出した分は横スクロールで、1枚ずつピタッと止まる。
@@ -545,7 +555,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scroll-padding-inline: 10px;
-  padding: 10px 10px 0;
+  padding: 8px 10px 0;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
@@ -599,7 +609,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 
 .entry-text {
-  padding: 15px 19px;
+  padding: 6px 19px 15px;
   font-size: 15.5px;
   line-height: 1.85;
   letter-spacing: 0.02em;

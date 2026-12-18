@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1236,34 +1236,32 @@ function daySepEl(v) {
 // 部品：記録（真ん中揃え・画像は横スクロール）
 // ---------------------------------------------------------
 /** skipDay：トレードの見出しと同じ日なら、最初の日付の区切りは出さない */
-// opts.tid があると、カードをタップしたときにそのトレードに追記できる（区切り型）。
-// opts.sel のときは、カードのふちを色付きにする（いま追記中のトレード）。
+// 同じトレードの記録は、1つの箱にまとめる。箱の中で、記録ごとに時刻を付けて区切る。
+// skipDay：トレードの最初の日。それとちがう日の記録は、時刻の前に日付も付ける。
+// opts.tid があると、箱をタップしたときにそのトレードに追記できる（区切り型）。
+// opts.sel のときは、箱のふちを色付きにする（いま追記中のトレード）。
 function renderEntries(msgs, skipDay = null, opts = {}) {
-  const out = [];
-  let lastDay = skipDay;
-  for (const m of msgs) {
-    const day = dayKey(m.sent_at);
-    if (day !== lastDay) {
-      out.push(daySepEl(m.sent_at));
-      lastDay = day;
-    }
-    out.push(renderEntry(m, opts));
-  }
-  return out;
+  if (!msgs.length) return [];
+  const box = h('div', {
+    class: `tbox${opts.tid ? ' tappable' : ''}${opts.sel ? ' sel' : ''}`,
+    dataset: opts.tid ? { tid: opts.tid } : {},
+  });
+  for (const m of msgs) box.append(renderEntry(m, skipDay));
+  return [box];
 }
 
-function renderEntry(m, opts = {}) {
+function renderEntry(m, skipDay = null) {
   const imgs = m.pending ? m.localImages : m.images;
-  const cls = `entry${m.pending ? ' pending' : ''}${opts.tid ? ' tappable' : ''}${opts.sel ? ' sel' : ''}`;
-  const data = opts.tid ? { mid: m.id, tid: opts.tid } : { mid: m.id };
-  const el = h('article', { class: cls, dataset: data });
-  el.append(h('div', { class: 'entry-time' },
-    m.pending ? (m.note || '送信中…') : `${fmtTime(m.sent_at)}${m.edited ? '  ·  編集済' : ''}`));
-  // 画像と文章は1枚のカードにまとめる（どれがセットか一目で分かるように）
-  const card = h('div', { class: 'entry-card' });
-  if (imgs.length) card.append(renderReel(m, imgs));
-  if (m.body) card.append(h('div', { class: 'entry-text' }, m.body));
-  el.append(card);
+  const el = h('article', { class: `entry${m.pending ? ' pending' : ''}`, dataset: { mid: m.id } });
+  let when = '';
+  if (!m.pending) {
+    const d = new Date(m.sent_at);
+    const other = skipDay && dayKey(m.sent_at) !== skipDay;
+    when = `${other ? `${d.getMonth() + 1}月${d.getDate()}日  ` : ''}${fmtTime(m.sent_at)}${m.edited ? '  ·  編集済' : ''}`;
+  }
+  el.append(h('div', { class: 'entry-time' }, m.pending ? (m.note || '送信中…') : when));
+  if (imgs.length) el.append(renderReel(m, imgs));
+  if (m.body) el.append(h('div', { class: 'entry-text' }, m.body));
   if (!m.pending) attachLongPress(el, () => openMessageMenu(m));
   return el;
 }
@@ -1641,12 +1639,12 @@ function singleMain() {
     }
   }
   main.append(h('div', { style: 'height:12px' }));
-  // カードをタップ → そのトレードに追記。何もないところをタップ → 追記をやめる
+  // 箱をタップ → そのトレードに追記。何もないところをタップ → 追記をやめる
   main.addEventListener('click', (e) => {
     if (e.target.closest('button, a, input, textarea')) return;
-    const card = e.target.closest('.entry.tappable:not(.pending) .entry-card');
-    if (card) {
-      setAppendTo(card.closest('.entry').dataset.tid);
+    const box = e.target.closest('.tbox.tappable');
+    if (box) {
+      setAppendTo(box.dataset.tid);
     } else if (state.appendTo) {
       setAppendTo(null);
     }
