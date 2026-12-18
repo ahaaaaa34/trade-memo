@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1404,6 +1404,35 @@ function findMessage(id) {
   return null;
 }
 
+// 直してる途中に、ほかの所をタップしたとき：変えてたら保存、変えてなければそのまま閉じる。
+// 直してなかったら false（ふつうのタップとして扱う）
+function finishInlineEdit() {
+  if (!state.editing) return false;
+  const m = findMessage(state.editing);
+  const btn = $app.querySelector('.inline-edit .ie-save');
+  if (btn?.disabled) return true; // 保存中
+  const body = state.editDraft.trim();
+  if (!m || body === (m.body || '').trim()) {
+    stopInlineEdit();
+  } else if (!body && !m.images.length) {
+    toast('空にはできへんから、元に戻した');
+    stopInlineEdit();
+  } else if (btn) {
+    saveInlineEdit(m, btn);
+  } else {
+    stopInlineEdit();
+  }
+  return true;
+}
+
+// 入力欄の外をタップしたら、直すのを終わる（区切り・トークの両方）
+function watchInlineOutside(main) {
+  main.addEventListener('click', (e) => {
+    if (!state.editing || e.target.closest('.inline-edit')) return;
+    finishInlineEdit();
+  }, true);
+}
+
 async function saveInlineEdit(m, btn) {
   const body = state.editDraft.trim();
   if (body === (m.body || '').trim()) { stopInlineEdit(); return; }
@@ -1570,6 +1599,8 @@ function buildComposerExtra() {
 
 function composer() {
   const ta = h('textarea', { class: 'input', rows: '1', placeholder: composerPlaceholder(), 'aria-label': 'メッセージ' });
+  // 下の入力欄に移ったら、長押しで直してる途中の文も終わる（変えてたら保存）
+  ta.addEventListener('focus', () => { if (state.editing) finishInlineEdit(); });
   ta.value = state.draft.text;
   ta.addEventListener('input', () => { state.draft.text = ta.value; autoGrow(ta); updateSendState(); });
   ta.addEventListener('keydown', (e) => {
@@ -1981,9 +2012,13 @@ function singleMain() {
   }
   main.append(h('div', { style: 'height:12px' }));
   // 箱をタップ → そのトレードに追記。何もないところをタップ → 追記をやめる
+  // （文字を直してる途中なら、そのタップは「直すのを終わる」だけにする）
+  let wasEditing = false;
+  main.addEventListener('pointerdown', () => { wasEditing = !!state.editing; }, true);
+  watchInlineOutside(main);
   main.addEventListener('click', (e) => {
     if (e.target.closest('button, a, input, textarea')) return;
-    if (state.editing) return; // 文字を直してる途中は、追記先を変えへん
+    if (wasEditing || state.editing) { wasEditing = false; return; }
     const box = e.target.closest('.tbox.tappable');
     if (box) {
       setAppendTo(box.dataset.tid);
@@ -2021,6 +2056,7 @@ function talkMain() {
     main.append(...renderEntries(msgs, t ? dayKey(t.started_at || t.created_at) : null));
   }
   main.append(h('div', { style: 'height:12px' }));
+  watchInlineOutside(main);
   return main;
 }
 
