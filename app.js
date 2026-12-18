@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1183,21 +1183,43 @@ function openViewer(paths, index) {
   const img = h('img', { alt: '' });
   const count = h('span', { class: 'vcount' });
   const viewer = h('div', { class: 'viewer', role: 'dialog', 'aria-label': '画像' });
-  const show = async () => {
+  // 切り替えのときに画面が真っ白・真っ暗に光らんように、
+  // 次の画像は裏で読み込み・展開まで済ませてから、前の画像と入れ替える（となりの画像も先に読んでおく）
+  const ready = new Map(); // パス → 展開まで済んだ URL
+  const prep = async (p) => {
+    if (ready.has(p)) return ready.get(p);
+    const [url] = await signedUrls([p]);
+    if (!url) return null;
+    const pre = new Image();
+    pre.src = url;
+    try { await pre.decode(); } catch { /* 展開に失敗しても、そのまま出す */ }
+    ready.set(p, url);
+    return url;
+  };
+  let turn = 0;
+  const show = async (dir = 0) => {
+    const my = ++turn;
     count.textContent = `${i + 1} / ${paths.length}`;
     viewer.classList.remove('zoom');
-    img.removeAttribute('src');
     try {
-      const [url] = await signedUrls([paths[i]]);
-      if (url) img.src = url;
+      const url = await prep(paths[i]);
+      if (my !== turn || !url) return;
+      img.src = url;
+      if (dir && img.animate) {
+        img.animate([{ transform: `translateX(${dir * 36}px)` }, { transform: 'none' }],
+          { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+      }
     } catch (e) {
       fail(e, '画像の読み込みに失敗');
+    }
+    if (paths.length > 1) {
+      for (const d of [1, -1]) prep(paths[(i + d + paths.length) % paths.length]).catch(() => {});
     }
   };
   const move = (d) => {
     if (paths.length < 2) return;
     i = (i + d + paths.length) % paths.length;
-    show();
+    show(d);
   };
   const body = h('div', { class: 'vbody' }, img);
   img.addEventListener('click', () => viewer.classList.toggle('zoom'));
