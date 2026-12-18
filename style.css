@@ -1164,3 +1164,36 @@ textarea.sinput { resize: vertical; line-height: 1.6; }
 .mp-m.now { border-color: var(--accent); }
 .mp-m.cur { background: var(--select); color: var(--on-select); border-color: transparent; }
 .mp-m.cur .cnt { color: var(--on-select); opacity: 0.8; }
+
+/* 長押しで、その場で文字を直す */
+.entry.editing { -webkit-user-select: text; user-select: text; }
+.inline-edit { padding: 8px 12px 12px; }
+.inline-edit textarea {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  resize: none;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  background: var(--field);
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15.5px;
+  line-height: 1.85;
+  letter-spacing: 0.02em;
+  outline: none;
+  overflow: hidden;
+}
+.ie-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.ie-bar button {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: var(--sub);
+}
+.ie-bar .ie-save { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.ie-bar .ie-save:disabled { opacity: 0.6; }

@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -30,6 +30,8 @@ const state = {
   view: 'home',          // 開いたらまずホーム（カレンダー）。ホーム／一覧／区切り
   cal: { y: new Date().getFullYear(), m: new Date().getMonth(), days: new Map(), loaded: false },
   jump: null,            // カレンダーで選んだ日（区切りでその日まで読み込んで、そこを見せる）
+  editing: null,         // 長押しで、その場で文字を直している記録のID
+  editDraft: '',         // 直している途中の文字（画面を描き直しても消えんように）
   screen: 'boot',
   trades: [],            // 一覧型：最近やりとりした順
   tradesHasMore: false,
@@ -972,7 +974,7 @@ async function send() {
 // ---------------------------------------------------------
 function openMessageMenu(m) {
   actionSheet([
-    ['編集', () => openEditSheet(m)],
+    ['画像・日時も編集', () => { if (state.editing === m.id) stopInlineEdit(); openEditSheet(m); }],
     m.body ? ['文字をコピー', async () => {
       try { await navigator.clipboard.writeText(m.body); toast('コピーした'); } catch { toast('コピーできんかった'); }
     }] : null,
@@ -988,6 +990,7 @@ async function deleteMessage(m) {
     if (error) throw error;
     removeMessage(m.id);
     if (m.images.length) await removeImages(m.images);
+    if (state.editing === m.id) { state.editing = null; state.editDraft = ''; }
     // 最後の1つやったら、空になったトレードも消す
     const gone = await deleteTradeIfEmpty(m.trade_id).catch(() => false);
     toast('削除した');
@@ -1316,9 +1319,86 @@ function renderEntry(m, skipDay = null) {
   }
   el.append(h('div', { class: 'entry-time' }, m.pending ? (m.note || '送信中…') : when));
   if (imgs.length) el.append(renderReel(m, imgs));
+  if (state.editing === m.id && !m.pending) {
+    el.classList.add('editing');
+    el.append(inlineEditor(m));
+    return el;
+  }
   if (m.body) el.append(h('div', { class: 'entry-text' }, m.body));
-  if (!m.pending) attachLongPress(el, () => openMessageMenu(m));
+  // 長押し → その場で文字を直す
+  if (!m.pending) attachLongPress(el, () => startInlineEdit(m));
   return el;
+}
+
+// ---------------------------------------------------------
+// その場で文字を直す（長押し）
+// ---------------------------------------------------------
+function startInlineEdit(m) {
+  if (state.editing && state.editing !== m.id && state.editDraft !== (findMessage(state.editing)?.body || '')) {
+    toast('先に、直してる途中の文を保存するかやめるかしてな');
+    return;
+  }
+  state.editing = m.id;
+  state.editDraft = m.body || '';
+  refreshMain('keep');
+  const ta = $app.querySelector('.inline-edit textarea');
+  if (ta) {
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.closest('.entry')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function stopInlineEdit() {
+  state.editing = null;
+  state.editDraft = '';
+  refreshMain('keep');
+}
+
+function findMessage(id) {
+  for (const l of messagesByTrade.values()) {
+    const m = l.find((x) => x.id === id);
+    if (m) return m;
+  }
+  return null;
+}
+
+async function saveInlineEdit(m, btn) {
+  const body = state.editDraft.trim();
+  if (body === (m.body || '').trim()) { stopInlineEdit(); return; }
+  if (!body && !m.images.length) { toast('文字を全部消すなら、「その他」→「削除」でな'); return; }
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  try {
+    const { data, error } = await sb.from('messages').update({ body, edited: true }).eq('id', m.id).select().single();
+    if (error) throw error;
+    replaceMessage(m.id, data);
+    state.editing = null;
+    state.editDraft = '';
+    refreshMain('keep');
+    refreshTop();
+    toast('保存した');
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = '保存';
+    fail(e, '保存に失敗');
+  }
+}
+
+function inlineEditor(m) {
+  const ta = h('textarea', { rows: 2, 'aria-label': '文字を直す', placeholder: '文字を書く' });
+  ta.value = state.editDraft;
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight}px`; };
+  ta.addEventListener('input', () => { state.editDraft = ta.value; grow(); });
+  requestAnimationFrame(grow);
+  const save = h('button', { class: 'ie-save', onclick: () => saveInlineEdit(m, save) }, '保存');
+  return h('div', { class: 'inline-edit' },
+    ta,
+    h('div', { class: 'ie-bar' },
+      h('button', { class: 'ie-more', onclick: () => openMessageMenu(m) }, 'その他'),
+      h('span', { class: 'dock-space' }),
+      h('button', { class: 'ie-cancel', onclick: stopInlineEdit }, 'やめる'),
+      save));
 }
 
 function renderReel(m, imgs) {
@@ -1859,6 +1939,7 @@ function singleMain() {
   // 箱をタップ → そのトレードに追記。何もないところをタップ → 追記をやめる
   main.addEventListener('click', (e) => {
     if (e.target.closest('button, a, input, textarea')) return;
+    if (state.editing) return; // 文字を直してる途中は、追記先を変えへん
     const box = e.target.closest('.tbox.tappable');
     if (box) {
       setAppendTo(box.dataset.tid);
