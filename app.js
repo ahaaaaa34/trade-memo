@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -721,10 +721,15 @@ function clearNewTrade() {
 
 /** 追記先を切り替える（null なら、次に送ったものは新しいトレードになる） */
 function setAppendTo(id) {
+  const same = (id || null) === state.appendTo;
   state.appendTo = id || null;
-  refreshChips();
-  refreshMain(state.appendTo ? 'anchor' : 'keep');
-  if (state.appendTo) $app.querySelector('.composer textarea')?.focus();
+  if (!same) {
+    refreshChips();
+    refreshMain(state.appendTo ? 'anchor' : 'keep');
+  }
+  const ta = $app.querySelector('.composer textarea');
+  if (state.appendTo) ta?.focus();
+  else ta?.blur();
 }
 
 async function createTrade(fields = {}) {
@@ -1231,7 +1236,9 @@ function daySepEl(v) {
 // 部品：記録（真ん中揃え・画像は横スクロール）
 // ---------------------------------------------------------
 /** skipDay：トレードの見出しと同じ日なら、最初の日付の区切りは出さない */
-function renderEntries(msgs, skipDay = null) {
+// opts.tid があると、カードをタップしたときにそのトレードに追記できる（区切り型）。
+// opts.sel のときは、カードのふちを色付きにする（いま追記中のトレード）。
+function renderEntries(msgs, skipDay = null, opts = {}) {
   const out = [];
   let lastDay = skipDay;
   for (const m of msgs) {
@@ -1240,14 +1247,16 @@ function renderEntries(msgs, skipDay = null) {
       out.push(daySepEl(m.sent_at));
       lastDay = day;
     }
-    out.push(renderEntry(m));
+    out.push(renderEntry(m, opts));
   }
   return out;
 }
 
-function renderEntry(m) {
+function renderEntry(m, opts = {}) {
   const imgs = m.pending ? m.localImages : m.images;
-  const el = h('article', { class: `entry${m.pending ? ' pending' : ''}`, dataset: { mid: m.id } });
+  const cls = `entry${m.pending ? ' pending' : ''}${opts.tid ? ' tappable' : ''}${opts.sel ? ' sel' : ''}`;
+  const data = opts.tid ? { mid: m.id, tid: opts.tid } : { mid: m.id };
+  const el = h('article', { class: cls, dataset: data });
   el.append(h('div', { class: 'entry-time' },
     m.pending ? (m.note || '送信中…') : `${fmtTime(m.sent_at)}${m.edited ? '  ·  編集済' : ''}`));
   // 画像と文章は1枚のカードにまとめる（どれがセットか一目で分かるように）
@@ -1624,22 +1633,24 @@ function singleMain() {
     main.append(sessionHead(t, { link: true }));
     const msgs = messagesByTrade.get(t.id) || [];
     if (!msgs.length) main.append(h('p', { class: 'hint', style: 'text-align:center;margin-top:18px' }, 'まだ何もない'));
-    main.append(...renderEntries(msgs, dayKey(t.started_at || t.created_at)));
-    // 開かんでも、ここから追記できるように（追記中でなければ、送ると新しいトレードになる）
+    // カードをタップすると、そのトレードに追記（追記中でなければ、送ると新しいトレードになる）
+    main.append(...renderEntries(msgs, dayKey(t.started_at || t.created_at), { tid: t.id, sel: at === t }));
     if (at === t) {
       main.append(h('div', { class: 'append-row' },
         h('span', { class: 'append on', dataset: { append: t.id } }, icon('pen'), 'ここに追記中')));
-    } else {
-      main.append(h('div', { class: 'append-row' },
-        h('button', {
-          class: 'append',
-          dataset: { append: t.id },
-          'aria-label': `${tradeTitle(t)}に追記する`,
-          onclick: () => setAppendTo(t.id),
-        }, icon('plus'), '追記')));
     }
   }
   main.append(h('div', { style: 'height:12px' }));
+  // カードをタップ → そのトレードに追記。何もないところをタップ → 追記をやめる
+  main.addEventListener('click', (e) => {
+    if (e.target.closest('button, a, input, textarea')) return;
+    const card = e.target.closest('.entry.tappable:not(.pending) .entry-card');
+    if (card) {
+      setAppendTo(card.closest('.entry').dataset.tid);
+    } else if (state.appendTo) {
+      setAppendTo(null);
+    }
+  });
   return main;
 }
 

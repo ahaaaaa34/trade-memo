@@ -528,6 +528,10 @@ button:disabled { opacity: 0.45; cursor: default; }
   container-type: inline-size;
 }
 
+/* 区切り型：タップで追記先にできるカード。追記中のトレードは、ふちを色付きに */
+.entry.tappable .entry-card { cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s; }
+.entry.sel .entry-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--shadow-card); }
+
 /*
   画像の列（カードの内側）。はみ出した分は横スクロールで、1枚ずつピタッと止まる。
   列の高さは、いちばん横長の画像がまるごと入る高さ（--max-ar は app.js が入れる）。低くなりすぎないように 6 割まで。
