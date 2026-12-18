@@ -520,6 +520,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   background: var(--line);
 }
 .entry-time {
+  text-align: center;
   padding: 14px 18px 0;
   font-size: 11px;
   letter-spacing: 0.16em;
@@ -1125,3 +1126,41 @@ textarea.sinput { resize: vertical; line-height: 1.6; }
 /* カレンダーから飛んできたトレードの見出しを、少しだけ光らせる */
 .session.flash { animation: flash 1.6s ease-out; border-radius: 20px; }
 @keyframes flash { 0%, 30% { background: var(--accent-weak); } 100% { background: transparent; } }
+
+.cal-title .ic { width: 16px; height: 16px; color: var(--sub); align-self: center; margin-left: -4px; }
+.cal-today { display: flex; justify-content: center; margin: -2px 0 6px; }
+.chip-btn {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+.cal-grid { touch-action: pan-y; }
+
+/* 年と月を選ぶ */
+.mp-year { display: flex; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+.mp-year .yy { font-family: var(--serif); font-size: 28px; font-weight: 600; font-variant-numeric: lining-nums; letter-spacing: 0.04em; }
+.mp-year .yy small { font-family: var(--sans); font-size: 13px; color: var(--sub); margin-left: 4px; font-weight: 400; }
+.mp-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.mp-m {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--sub);
+  border-radius: 16px;
+  padding: 12px 0 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font: inherit;
+}
+.mp-m .mo { font-size: 15px; font-variant-numeric: lining-nums; }
+.mp-m .cnt { font-size: 10px; letter-spacing: 0.06em; min-height: 13px; color: var(--accent); }
+.mp-m.has { color: var(--text); background: var(--panel); border-color: var(--hair); box-shadow: var(--shadow-card); }
+.mp-m.has .mo { font-weight: 600; }
+.mp-m.now { border-color: var(--accent); }
+.mp-m.cur { background: var(--select); color: var(--on-select); border-color: transparent; }
+.mp-m.cur .cnt { color: var(--on-select); opacity: 0.8; }

@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -83,6 +83,7 @@ const ICON = {
   left: '<path d="M15 18l-6-6 6-6"/>',
   right: '<path d="M9 18l6-6-6-6"/>',
   pen: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
 };
 
 function icon(name) {
@@ -1656,9 +1657,7 @@ function listMain() {
 // ---------------------------------------------------------
 function moveMonth(delta) {
   const d = delta == null ? new Date() : new Date(state.cal.y, state.cal.m + delta, 1);
-  state.cal = { y: d.getFullYear(), m: d.getMonth(), days: new Map(), loaded: false };
-  refreshMain('keep');
-  loadCalendar().then(() => { if (state.screen === 'home') refreshMain('keep'); }, (e) => fail(e, '読み込みに失敗'));
+  setMonth(d.getFullYear(), d.getMonth());
 }
 
 function jumpToDay(date) {
@@ -1685,9 +1684,9 @@ function homeMain() {
     h('button', { class: 'iconbtn', 'aria-label': '前の月', onclick: () => moveMonth(-1) }, icon('left')),
     h('button', {
       class: 'cal-title',
-      'aria-label': '今月に戻る',
-      onclick: () => { if (!isThis) moveMonth(null); },
-    }, h('span', { class: 'y' }, `${y}`), h('span', { class: 'mo' }, `${m + 1}月`)),
+      'aria-label': '年と月を選ぶ',
+      onclick: () => openMonthPicker(),
+    }, h('span', { class: 'y' }, `${y}`), h('span', { class: 'mo' }, `${m + 1}月`), icon('down')),
     h('button', { class: 'iconbtn', 'aria-label': '次の月', onclick: () => moveMonth(1) }, icon('right')));
 
   const week = h('div', { class: 'cal-week' },
@@ -1734,10 +1733,71 @@ function homeMain() {
     ? `勝ち ${win} ・ 負け ${loss} ・ 建値 ${be}`
     : loaded ? 'この月はまだ記録なし' : '読み込み中…');
 
-  main.append(h('div', { class: 'cal' }, head, week, grid, sum, sub,
+  // 横にスワイプで、前の月・次の月
+  let sx = 0;
+  let sy = 0;
+  grid.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  grid.addEventListener('touchend', (e) => {
+    const dx = e.changedTouches[0].clientX - sx;
+    const dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) moveMonth(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  const back = isThis ? null : h('div', { class: 'cal-today' },
+    h('button', { class: 'chip-btn', onclick: () => moveMonth(null) }, '今月に戻る'));
+
+  main.append(h('div', { class: 'cal' }, head, back, week, grid, sum, sub,
     h('p', { class: 'cal-hint' }, '書いた日をタップすると、その日のトレードに飛ぶ')));
   main.append(h('div', { style: 'height:96px' }));
   return main;
+}
+
+// 年と月を選ぶ（‹ 2026年 › と、1月〜12月。記録がある月には件数）
+async function loadYearCounts(y) {
+  const { data, error } = await sb.from('trades').select('started_at')
+    .gte('started_at', new Date(y, 0, 1).toISOString())
+    .lt('started_at', new Date(y + 1, 0, 1).toISOString());
+  if (error) throw error;
+  const counts = new Array(12).fill(0);
+  for (const r of data || []) counts[new Date(r.started_at).getMonth()]++;
+  return counts;
+}
+
+function openMonthPicker() {
+  let year = state.cal.y;
+  const now = new Date();
+  const body = h('div', { class: 'mp' });
+  const draw = (counts) => {
+    const grid = h('div', { class: 'mp-grid' });
+    for (let i = 0; i < 12; i++) {
+      const cur = year === state.cal.y && i === state.cal.m;
+      const isNow = year === now.getFullYear() && i === now.getMonth();
+      const n = counts ? counts[i] : 0;
+      grid.append(h('button', {
+        class: `mp-m${cur ? ' cur' : ''}${isNow ? ' now' : ''}${n ? ' has' : ''}`,
+        onclick: () => { closeSheet(); setMonth(year, i); },
+      }, h('span', { class: 'mo' }, `${i + 1}月`), h('span', { class: 'cnt' }, n ? `${n}件` : '')));
+    }
+    body.replaceChildren(
+      h('div', { class: 'mp-year' },
+        h('button', { class: 'iconbtn', 'aria-label': '前の年', onclick: () => { year--; load(); } }, icon('left')),
+        h('span', { class: 'yy' }, `${year}`, h('small', {}, '年')),
+        h('button', { class: 'iconbtn', 'aria-label': '次の年', onclick: () => { year++; load(); } }, icon('right'))),
+      grid,
+      h('button', { class: 'sbtn', onclick: () => { closeSheet(); setMonth(now.getFullYear(), now.getMonth()); } }, '今月に戻る'));
+  };
+  const load = () => {
+    const want = year;
+    draw(null);
+    loadYearCounts(want).then((c) => { if (year === want) draw(c); }, () => {});
+  };
+  openSheet(h('div', { class: 'sheet' }, body));
+  load();
+}
+
+function setMonth(y, m) {
+  state.cal = { y, m, days: new Map(), loaded: false };
+  refreshMain('keep');
+  loadCalendar().then(() => { if (state.screen === 'home') refreshMain('keep'); }, (e) => fail(e, '読み込みに失敗'));
 }
 
 function homeFab() {
