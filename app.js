@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -1373,6 +1373,10 @@ function startInlineEdit(m, el) {
   const ta = ed.querySelector('textarea');
   ta.focus({ preventScroll: true });
   ta.setSelectionRange(ta.value.length, ta.value.length);
+  // キーボードが出て見える所がせまくなったら、「保存」のボタンまで見えるところまでだけ動かす
+  const reveal = () => { if (ed.isConnected) ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+  setTimeout(reveal, 350);
+  window.visualViewport?.addEventListener('resize', reveal, { once: true });
 }
 
 // 入力欄を元の文章に戻す（text があれば、その文章にする）
