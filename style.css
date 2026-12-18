@@ -930,6 +930,7 @@ textarea.sinput { resize: vertical; line-height: 1.6; }
 }
 .kv { margin: 0 0 12px; word-break: break-all; }
 .kv.small { font-size: 13px; color: var(--sub); }
+.kv.mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: 0.02em; }
 .ver {
   text-align: center;
   color: var(--sub);

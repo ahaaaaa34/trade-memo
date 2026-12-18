@@ -7,7 +7,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm';
 import { compressImage } from './compress.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const BUCKET = 'trade-images';
 const LS = { url: 'tm.sbUrl', key: 'tm.sbKey', view: 'tm.view' };
 const DEFAULT_SYMBOLS = ['NQ', 'ES', 'ゴールド'];
@@ -589,6 +589,58 @@ async function loadTalk(id) {
   const merged = [...ms.data, ...pending];
   sortMsgs(merged);
   messagesByTrade.set(id, merged);
+}
+
+// ---------------------------------------------------------
+// 受け取り：iPad のショートカットから届いた画像（JPEG など）を WebP に直す
+// 受け取り役（Apps Script）は「ユーザーID/inbox/」に置くので、そこにあるものを直して、
+// 記録の中の画像の場所を書き換えて、元のファイルは消す。
+// ---------------------------------------------------------
+let convertingInbox = false;
+
+async function convertInbox() {
+  if (convertingInbox || !state.user || !sb) return false;
+  convertingInbox = true;
+  let changed = false;
+  try {
+    const uid = state.user.id;
+    const { data: files, error } = await sb.storage.from(BUCKET).list(`${uid}/inbox`, { limit: 100 });
+    if (error || !files?.length) return false;
+    for (const f of files) {
+      if (!f.name || f.name.startsWith('.')) continue;
+      const oldPath = `${uid}/inbox/${f.name}`;
+      try {
+        const { data: rows, error: se } = await sb.from('messages').select('id,trade_id,images').contains('images', [oldPath]).limit(1);
+        if (se || !rows?.length) continue;
+        const m = rows[0];
+        const { data: blob, error: de } = await sb.storage.from(BUCKET).download(oldPath);
+        if (de || !blob) continue;
+        const { blob: webp, width, height } = await compressImage(blob);
+        const newPath = `${uid}/${m.trade_id}/${crypto.randomUUID()}_${width}x${height}.webp`;
+        const up = await sb.storage.from(BUCKET).upload(newPath, webp, { contentType: 'image/webp', upsert: false });
+        if (up.error) continue;
+        const images = (m.images || []).map((p) => (p === oldPath ? newPath : p));
+        // ほかの端末が先に直していたら（もう古い場所が入ってなかったら）、今作ったほうを消す
+        const { data: upd, error: ue } = await sb.from('messages').update({ images })
+          .eq('id', m.id).contains('images', [oldPath]).select('id');
+        if (ue || !upd?.length) {
+          await sb.storage.from(BUCKET).remove([newPath]);
+          continue;
+        }
+        await sb.storage.from(BUCKET).remove([oldPath]);
+        const local = (messagesByTrade.get(m.trade_id) || []).find((x) => x.id === m.id);
+        if (local) local.images = images;
+        changed = true;
+      } catch (e) {
+        console.warn('受け取った画像の変換に失敗', oldPath, e);
+      }
+    }
+  } catch (e) {
+    console.warn('受け取りの確認に失敗', e);
+  } finally {
+    convertingInbox = false;
+  }
+  return changed;
 }
 
 async function refreshCurrent() {
@@ -1621,6 +1673,15 @@ function settingsMain() {
     h('div', { class: 'group-label' }, 'アカウント'),
     h('section', { class: 'card' },
       h('p', { class: 'kv' }, state.user?.email || ''),
+      h('p', { class: 'kv small' }, 'ID（受け取りの設定で使う）'),
+      h('p', { class: 'kv mono' }, state.user?.id || ''),
+      h('button', {
+        class: 'btn ghost',
+        style: 'margin-bottom:10px',
+        onclick: async () => {
+          try { await navigator.clipboard.writeText(state.user?.id || ''); toast('IDをコピーした'); } catch { toast('コピーできんかった'); }
+        },
+      }, 'IDをコピー'),
       h('button', { class: 'btn ghost', onclick: logout }, 'ログアウト')),
     h('div', { class: 'group-label' }, '接続先'),
     h('section', { class: 'card' },
@@ -1647,6 +1708,8 @@ async function afterLogin(user) {
   $toast.classList.remove('show');
   await loadSettings();
   go(state.view === 'single' ? 'single' : 'list');
+  // 受け取った画像があれば、裏で WebP に直しておく
+  convertInbox().then((changed) => { if (changed) refreshCurrent(); });
 }
 
 async function logout() {
@@ -1681,7 +1744,10 @@ function registerSW() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && state.user && !state.sending && !$layer.firstChild) refreshCurrent();
+  if (document.visibilityState === 'visible' && state.user && !state.sending && !$layer.firstChild) {
+    refreshCurrent();
+    convertInbox().then((changed) => { if (changed) refreshCurrent(); });
+  }
 });
 
 async function boot() {
